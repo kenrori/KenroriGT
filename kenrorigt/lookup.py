@@ -13,7 +13,7 @@ import requests
 
 from .engines import ENGINES, Engine
 
-UA = "KenroriGT/0.2 (game translation helper)"
+UA = "KenroriGT/0.3 (game translation helper)"
 VNDB_URL = "https://api.vndb.org/kana/release"
 PCGW_URL = "https://www.pcgamingwiki.com/w/api.php"
 TIMEOUT = 15

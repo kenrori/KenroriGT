@@ -177,10 +177,11 @@ ENGINES: list[Engine] = [
          "*_Data/Managed/Assembly-CSharp.dll": 5, "*_Data/il2cpp_data/*": 3,
          "GameAssembly.dll": 3, "*_Data/StreamingAssets/*": 1},
         {b"UnityPlayer": 3},
-        method="plugin",
-        tools=["BepInEx + XUnity.AutoTranslator (dịch tự động khi chơi)",
-               "AssetStudio / UABEA (sửa asset)", "Il2CppDumper (nếu IL2CPP)"],
-        notes="Có thể là VN làm bằng Unity (Naninovel, Fungus, Utage...). XUnity.AutoTranslator là cách nhanh nhất.",
+        extractor="unity", method="plugin",
+        tools=["BepInEx + XUnity.AutoTranslator (KenroriGT cài giúp)",
+               "AssetStudio / UABEA (xem, sửa asset bằng tay)", "Il2CppDumper (nếu IL2CPP)"],
+        notes="Có thể là VN làm bằng Unity (Naninovel, Fungus, Utage...). KenroriGT lấy chữ trong asset và chữ hiện ra "
+              "khi chơi, bạn dịch và soát rồi chèn dạng patch qua XUnity.AutoTranslator. File gốc không bị sửa.",
     ),
     Engine(
         "unreal", "Unreal Engine", False,

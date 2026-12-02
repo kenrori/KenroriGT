@@ -50,7 +50,7 @@
         </div>
       </header>
       <div id="tr-empty" class="empty" hidden>
-        <p>Chưa có game nào. Ở bước <b>Nhận diện</b>, chọn thư mục game Ren'Py, RPG Maker MV/MZ hoặc Tyrano rồi bấm <b>Trích xuất lời thoại</b>.</p>
+        <p>Chưa có game nào. Ở bước <b>Nhận diện</b>, chọn thư mục game Ren'Py, RPG Maker MV/MZ, Tyrano hoặc Unity rồi bấm <b>Trích xuất lời thoại</b>.</p>
         <button class="primary" data-goto="scan">Tới bước Nhận diện</button>
       </div>
       <div id="tr-body" hidden>
@@ -66,6 +66,24 @@
           </div>
           <p id="patch-result" hidden></p>
         </div>
+        <section class="unity-panel" id="unity-panel" hidden>
+          <h2>Lấy chữ từ game Unity</h2>
+          <p class="sub">Unity đóng gói chữ trong file asset nên KenroriGT dùng plugin XUnity.AutoTranslator để đưa bản dịch vào game. File gốc của game không bị sửa.</p>
+          <ol class="unity-steps">
+            <li id="u-step-plugin">
+              <div><b>Cài plugin vào game</b><span id="u-plugin-state"></span></div>
+              <button class="secondary small" id="u-install">Cài BepInEx + XUnity.AutoTranslator</button>
+            </li>
+            <li id="u-step-bridge">
+              <div><b>Ghi chữ khi chơi</b><span>Bật lên rồi mở game và chơi. Mỗi câu hiện trên màn hình được dịch bằng <i id="u-provider"></i>, hiện luôn trong game và thêm vào danh sách bên dưới để bạn soát.</span>
+                <span id="u-bridge-state" class="status"></span></div>
+              <button class="primary small" id="u-bridge">Bắt đầu ghi chữ</button>
+            </li>
+            <li>
+              <div><b>Soát lỗi, sửa câu, rồi bấm Chèn vào game</b><span>Bản đã sửa thay cho bản dịch tự động. Trong game: <kbd>Alt</kbd>+<kbd>R</kbd> nạp lại bản dịch, <kbd>Alt</kbd>+<kbd>T</kbd> xem câu gốc để so.</span></div>
+            </li>
+          </ol>
+        </section>
         <div class="toolbar">
           <input type="search" id="tr-search" placeholder="Tìm câu, tên nhân vật…">
           <select id="tr-kind" aria-label="Loại">

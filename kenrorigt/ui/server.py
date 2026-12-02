@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 from .. import engines, extractors, structure, translators
-from ..project import Project
+from ..project import Entry, Project
 
 STATIC = Path(__file__).parent / "static"
 HOME = Path(os.environ.get("KENRORIGT_HOME", Path.home() / ".kenrorigt"))
@@ -36,6 +36,8 @@ DEFAULT_SETTINGS = {
     "models": {},      # dịch vụ -> model đã chọn
     "base_urls": {},   # dịch vụ -> địa chỉ API (Ollama, LM Studio, dịch vụ khác)
     "api_keys": {},    # dịch vụ -> API key (chỉ lưu trên máy, không bao giờ gửi ra giao diện)
+    "bridge_port": 5317,   # cổng nhận chữ từ XUnity.AutoTranslator khi chơi game Unity
+    "bridge_secret": "",
 }
 SECRET = "api_keys"
 TEST_TEXT = "おはようございます。今日もいい天気ですね。"
@@ -80,7 +82,7 @@ def key_status(s: dict, pid: str) -> str:
 
 
 def public_settings(s: dict) -> dict:
-    out = {k: v for k, v in s.items() if k != SECRET}
+    out = {k: v for k, v in s.items() if k not in (SECRET, "bridge_secret")}
     out["keys"] = {pid: key_status(s, pid) for pid in translators.PROVIDERS}
     cur = s["backend"]
     out["model"] = s["models"].get(cur) or translators.PROVIDERS[cur].default_model
@@ -177,17 +179,22 @@ def api_extract(body: dict) -> dict:
         if not dets:
             raise ValueError("Không nhận ra engine của thư mục này.")
         eng = dets[0].engine.id
-    proj = extractors.extract(eng, root)
     s = load_settings()
+    proj = extractors.extract(eng, root, src=s["src"], tgt=s["tgt"])
     proj.source_lang, proj.target_lang = s["src"], s["tgt"]
     PROJECTS.mkdir(parents=True, exist_ok=True)
     name = slug(root.name)
     old = project_path(name)
     if old.exists():
         # Giữ lại bản dịch cũ nếu trích xuất lại cùng game.
-        prev = {e.id: e.translation for e in Project.load(old).entries if e.translation}
+        prev_entries = Project.load(old).entries
+        prev = {e.id: e.translation for e in prev_entries if e.translation}
         for e in proj.entries:
-            e.translation = prev.get(e.id, "")
+            e.translation = prev.get(e.id, "") or e.translation
+        if proj.engine == "unity":
+            # Câu ghi được khi chơi không nằm trong asset: giữ lại.
+            have = {e.id for e in proj.entries}
+            proj.entries += [e for e in prev_entries if e.id not in have]
     proj.save(project_path(name))
     return project_summary(name, proj)
 
@@ -450,6 +457,141 @@ def api_screen_start(body: dict) -> dict:
     return {"running": True}
 
 
+# ---------------- Unity: plugin XUnity.AutoTranslator + cầu nối dịch khi chơi ----------------
+BRIDGE: dict = {"httpd": None, "project": None, "count": 0, "last": "", "error": "", "tr": None}
+
+
+def unity_root(name: str) -> tuple[Project, Path]:
+    proj = Project.load(project_path(name))
+    if proj.engine != "unity":
+        raise ValueError("Dự án này không phải game Unity.")
+    return proj, Path(proj.root)
+
+
+def bridge_url(s: dict) -> str:
+    return f"http://127.0.0.1:{s['bridge_port']}/xunity/{s['bridge_secret']}"
+
+
+def bridge_settings() -> dict:
+    s = load_settings()
+    if not s.get("bridge_secret"):
+        s["bridge_secret"] = secrets.token_urlsafe(12)
+        save_settings(s)
+    return s
+
+
+def bridge_translate(text: str) -> str:
+    """XUnity gửi một câu đang hiện trong game: dịch (hoặc dùng bản đã sửa) và ghi vào dự án."""
+    from ..extractors import unity
+
+    name = BRIDGE["project"]
+    path = project_path(name)
+    with LOCK:
+        proj = Project.load(path)
+        hit = next((e for e in proj.entries if e.text == text), None)
+    if hit is not None and hit.translation:
+        return hit.translation
+    tr = BRIDGE["tr"]
+    out = getattr(tr, "translate_live", tr.translate)(text)
+    with LOCK:
+        proj = Project.load(path)
+        e = next((e for e in proj.entries if e.text == text), None)
+        if e is None:
+            proj.entries.append(Entry(id=unity.entry_id(text), file="(khi chơi)", text=text, translation=out,
+                                      kind=unity._kind(text)))
+        elif not e.translation:
+            e.translation = out
+        proj.save(path)
+    BRIDGE["count"] += 1
+    BRIDGE["last"] = text
+    return out
+
+
+def make_bridge_handler(secret: str):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            if u.path.rstrip("/") != f"/xunity/{secret}" or not BRIDGE["project"]:
+                self.send_response(404)
+                self.end_headers()
+                return
+            text = (parse_qs(u.query).get("text") or [""])[0]
+            try:
+                out = bridge_translate(text) if text.strip() else text
+                code = 200
+                BRIDGE["error"] = ""
+            except Exception as e:  # noqa: BLE001 — báo lỗi để XUnity không lưu bản dịch hỏng
+                out, code = f"{type(e).__name__}: {e}", 500
+                BRIDGE["error"] = out
+            data = out.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    return H
+
+
+def stop_bridge() -> None:
+    httpd = BRIDGE["httpd"]
+    BRIDGE.update(httpd=None, project=None, tr=None)
+    if httpd:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def api_unity_status(q: dict) -> dict:
+    from ..extractors import unity
+
+    name = q["name"][0]
+    proj, root = unity_root(name)
+    on = BRIDGE["project"] == name and BRIDGE["httpd"] is not None
+    return {**unity.plugin_status(root), "bridge": on, "count": BRIDGE["count"] if on else 0,
+            "last": BRIDGE["last"] if on else "", "error": BRIDGE["error"] if on else "",
+            "total": len(proj.entries), "provider": translators.PROVIDERS[load_settings()["backend"]].name}
+
+
+def api_unity_install(body: dict) -> dict:
+    from ..extractors import unity
+
+    _, root = unity_root(body["name"])
+    try:
+        zips = unity.download_plugin(root, HOME / "downloads")
+    except requests.RequestException as e:
+        raise ConnectionError(f"Không tải được plugin từ GitHub: {e}") from e
+    files = unity.install_plugin(root, zips)
+    return {"files": len(files), "zips": [z.name for z in zips], **unity.plugin_status(root)}
+
+
+def api_unity_bridge(body: dict) -> dict:
+    from ..extractors import unity
+
+    name = body["name"]
+    proj, root = unity_root(name)
+    if not body.get("on"):
+        if BRIDGE["project"] == name:
+            stop_bridge()
+        unity.configure(root, proj.source_lang, proj.target_lang)  # tắt dịch qua KenroriGT
+        return {"bridge": False}
+    stop_bridge()
+    s = bridge_settings()
+    tr = make_translator(s)  # báo lỗi key/model ngay
+    tr.src, tr.tgt = proj.source_lang, proj.target_lang
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", int(s["bridge_port"])), make_bridge_handler(s["bridge_secret"]))
+    except OSError as e:
+        raise ValueError(f"Cổng {s['bridge_port']} đang bận ({e.strerror}). Đóng chương trình đang dùng cổng này "
+                         "hoặc đổi bridge_port trong settings.json.") from e
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    BRIDGE.update(httpd=httpd, project=name, count=0, last="", error="", tr=tr)
+    unity.configure(root, proj.source_lang, proj.target_lang, endpoint="CustomTranslate", url=bridge_url(s))
+    return {"bridge": True, "url": f"http://127.0.0.1:{s['bridge_port']}/xunity/…"}
+
+
 def api_screen_status(_q) -> dict:
     p = SCREEN["proc"]
     running = bool(p and p.poll() is None)
@@ -476,13 +618,14 @@ def api_engines(_q) -> dict:
 
 GET = {"/api/browse": api_browse, "/api/projects": api_projects, "/api/entries": api_entries,
        "/api/job": api_job, "/api/settings": api_settings_get, "/api/screen": api_screen_status,
-       "/api/engines": api_engines, "/api/providers": api_providers}
+       "/api/engines": api_engines, "/api/providers": api_providers, "/api/unity": api_unity_status}
 POST = {"/api/scan": api_scan, "/api/extract": api_extract, "/api/entry": api_save_entry,
         "/api/translate": api_translate, "/api/cancel": api_cancel, "/api/inject": api_inject,
         "/api/settings": api_settings_set, "/api/screen/start": api_screen_start,
         "/api/screen/stop": api_screen_stop, "/api/project/delete": api_delete_project,
         "/api/remove": api_remove, "/api/patch": api_patch, "/api/open-folder": api_open_folder,
-        "/api/models": api_models, "/api/test": api_test}
+        "/api/models": api_models, "/api/test": api_test,
+        "/api/unity/install": api_unity_install, "/api/unity/bridge": api_unity_bridge}
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
@@ -561,6 +704,7 @@ def serve(port: int = 0, open_window: bool = True) -> None:
             pass
     finally:
         api_screen_stop({})
+        stop_bridge()
 
 
 def _open_app_window(httpd, url: str) -> bool:

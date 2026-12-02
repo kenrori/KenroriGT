@@ -76,7 +76,9 @@ function nextSteps(eng, folder) {
   const items = [];
   if (eng.extractor && folder) {
     items.push(`<div class="next-item lead"><h3>Tạo bản dịch cho game</h3>
-      <p>Lấy toàn bộ lời thoại ra để dịch và sửa từng câu, rồi chèn vào game dưới dạng patch, có thể gỡ bất cứ lúc nào.</p>
+      <p>${eng.id === "unity"
+        ? "Lấy chữ trong asset của game và chữ hiện ra khi chơi, dịch rồi sửa, soát từng câu, sau đó chèn vào game dạng patch qua XUnity.AutoTranslator. Gỡ được bất cứ lúc nào."
+        : "Lấy toàn bộ lời thoại ra để dịch và sửa từng câu, rồi chèn vào game dưới dạng patch, có thể gỡ bất cứ lúc nào."}</p>
       <button class="primary" data-extract="${esc(folder)}" data-engine="${esc(eng.id)}">Trích xuất lời thoại</button></div>`);
   }
   if (eng.is_vn || !eng.extractor) {
@@ -238,6 +240,9 @@ function updateSummary(s) {
     ? "Bản dịch được chèn dạng patch riêng, file gốc của game giữ nguyên."
     : "Bản dịch được ghi vào file của game; bản gốc được sao lưu và khôi phục được bằng Gỡ bản dịch.");
   $(".rpg-only").hidden = !s.engine.startsWith("rpgmaker");
+  $("#unity-panel").hidden = s.engine !== "unity";
+  if (s.engine === "unity") refreshUnity();
+  else stopUnityPoll();
   $(".renpy-only").hidden = s.engine !== "renpy";
 }
 const RPG_TEXT = (l) => `Dạng patch: bản dịch nằm trong thư mục data_${l}/ và được bật bằng plugin KenroriGT_${l}. Thư mục data/ gốc giữ nguyên.`;
@@ -245,9 +250,10 @@ const PATCH_TEXT = {
   renpy: (l) => `Dạng patch: bản dịch nằm trong một file riêng (game/zz_kenrorigt_${l}.rpy). File gốc của game giữ nguyên.`,
   rpgmaker_mv: RPG_TEXT,
   rpgmaker_mz: RPG_TEXT,
+  unity: (l) => `Dạng patch: bản dịch nằm trong BepInEx/Translation/${l}/Text/KenroriGT.txt và được plugin XUnity.AutoTranslator hiển thị trong game. File gốc của game không bị sửa; Gỡ bản dịch xoá luôn plugin nếu KenroriGT đã cài.`,
   tyrano: () => "TyranoScript không nạp được kịch bản từ thư mục khác, nên bản dịch ghi thẳng vào file .ks. Bản gốc được sao lưu thành .ks.bak; bấm Gỡ bản dịch để khôi phục.",
 };
-const ENGINE_NAMES = { renpy: "Ren'Py", rpgmaker_mv: "RPG Maker MV", rpgmaker_mz: "RPG Maker MZ", tyrano: "TyranoScript" };
+const ENGINE_NAMES = { unity: "Unity", renpy: "Ren'Py", rpgmaker_mv: "RPG Maker MV", rpgmaker_mz: "RPG Maker MZ", tyrano: "TyranoScript" };
 const engineName = (id) => ENGINE_NAMES[id] || id;
 const KIND = { dialogue: "", choice: "Lựa chọn", name: "Tên", ui: "Giao diện", db: "Dữ liệu" };
 
@@ -360,6 +366,61 @@ $("#inject-dialog").addEventListener("close", async () => {
     toast(r.mode === "patch" ? "Đã chèn bản dịch dạng patch. File gốc giữ nguyên. Mở game để xem."
       : "Đã chèn bản dịch (bản gốc đã được sao lưu). Mở game để xem.");
   } catch (err) { toast(err.message, true); }
+});
+
+
+/* ---------------- Unity ---------------- */
+let unityTimer = null;
+let unityCount = -1;
+function stopUnityPoll() { if (unityTimer) { clearInterval(unityTimer); unityTimer = null; } }
+
+async function refreshUnity() {
+  if (!currentProject) return;
+  let u;
+  try { u = await api(`/api/unity?${new URLSearchParams({ name: currentProject })}`); } catch { return; }
+  const ok = u.bepinex && u.xunity;
+  $("#u-step-plugin").classList.toggle("done", ok);
+  $("#u-plugin-state").textContent = ok
+    ? ` Đã cài (${u.backend === "il2cpp" ? "IL2CPP" : "Mono"} ${u.arch}).`
+    : ` Game ${u.backend === "il2cpp" ? "IL2CPP" : "Mono"} ${u.arch}. KenroriGT tải đúng bản BepInEx và XUnity.AutoTranslator từ GitHub và chỉ thêm file mới vào thư mục game.`;
+  $("#u-install").hidden = ok;
+  $("#u-provider").textContent = u.provider;
+  $("#u-bridge").textContent = u.bridge ? "Dừng ghi chữ" : "Bắt đầu ghi chữ";
+  $("#u-bridge").className = u.bridge ? "ghost small" : "primary small";
+  $("#u-bridge").disabled = !ok && !u.bridge;
+  const st = $("#u-bridge-state");
+  st.classList.toggle("on", u.bridge && !u.error);
+  st.textContent = !u.bridge ? (ok ? "" : "Cài plugin trước.")
+    : u.error ? `Lỗi khi dịch: ${u.error}`
+    : u.count ? `Đang ghi: ${u.count} câu mới. Câu gần nhất: “${u.last.slice(0, 60)}”`
+    : "Đang chờ game… Mở game (nếu đang mở thì khởi động lại game) để plugin nhận cấu hình.";
+  if (u.bridge && !unityTimer) unityTimer = setInterval(refreshUnity, 3000);
+  if (!u.bridge) stopUnityPoll();
+  // Có câu mới: tải lại danh sách, trừ khi đang gõ dở.
+  if (u.bridge && unityCount >= 0 && u.count !== unityCount && !document.activeElement?.closest?.("#tr-lines")) loadLines();
+  unityCount = u.bridge ? u.count : -1;
+}
+
+$("#u-install").addEventListener("click", async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  btn.textContent = "Đang tải và cài…";
+  try {
+    const r = await api("/api/unity/install", { name: currentProject });
+    toast(`Đã cài ${r.zips.join(" + ")}. Mở game một lần để plugin khởi tạo.`);
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+  btn.textContent = "Cài BepInEx + XUnity.AutoTranslator";
+  refreshUnity();
+});
+
+$("#u-bridge").addEventListener("click", async () => {
+  const on = $("#u-bridge").textContent.startsWith("Bắt đầu");
+  try {
+    await api("/api/unity/bridge", { name: currentProject, on });
+    toast(on ? "Đã bật ghi chữ. Mở game và chơi." : "Đã dừng ghi chữ.");
+  } catch (err) { toast(err.message, true); }
+  refreshUnity();
 });
 
 /* ---------------- 3. chơi & dịch ---------------- */

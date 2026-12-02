@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from . import engines, structure
+
+HOME_DL = Path(os.environ.get("KENRORIGT_HOME", Path.home() / ".kenrorigt")) / "downloads"
 
 VN_ADVICE = """\
 → Đây là Visual Novel: có thể vừa chơi vừa dịch bằng overlay:
@@ -114,7 +117,7 @@ def cmd_extract(a) -> int:
             print("Không nhận ra engine; chỉ định bằng --engine.")
             return 1
         eng = dets[0].engine.id
-    proj = extractors.extract(eng, a.path)
+    proj = extractors.extract(eng, a.path, src=a.src, tgt=a.to)
     proj.source_lang, proj.target_lang = a.src, a.to
     proj.save(a.out)
     kinds: dict[str, int] = {}
@@ -263,6 +266,27 @@ def cmd_screen(a) -> int:
     return 0
 
 
+def cmd_unity_plugin(a) -> int:
+    from pathlib import Path as _P
+
+    from .extractors import unity
+
+    root = _P(a.path)
+    if unity.data_dir(root) is None:
+        print("Đây không phải thư mục game Unity (không thấy *_Data).")
+        return 1
+    if a.remove:
+        removed = unity.uninstall_plugin(root)
+        print(f"Đã gỡ plugin ({len(removed)} mục).")
+        return 0
+    info = unity.game_info(root)
+    print(f"Game Unity {'IL2CPP' if info['backend'] == 'il2cpp' else 'Mono'} {info['arch']}")
+    zips = [_P(z) for z in a.zip] if a.zip else unity.download_plugin(root, HOME_DL)
+    files = unity.install_plugin(root, zips)
+    print(f"Đã cài BepInEx + XUnity.AutoTranslator ({len(files)} file). Mở game một lần để plugin khởi tạo.")
+    return 0
+
+
 def cmd_ui(a) -> int:
     from .ui.server import serve
 
@@ -278,7 +302,7 @@ def cmd_selftest(a) -> int:
 
     ok = True
     for mod, required in [("anthropic", True), ("requests", True), ("PIL", True), ("mss", True),
-                          ("tkinter", True), ("webview", False), ("winocr", False), ("pytesseract", False)]:
+                          ("tkinter", True), ("webview", False), ("winocr", False), ("pytesseract", False), ("UnityPy", False)]:
         try:
             importlib.import_module(mod)
             print(f"  có       {mod}")
@@ -399,6 +423,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("project")
     s.add_argument("csv")
     s.set_defaults(fn=cmd_import)
+
+    s = sub.add_parser("unity-plugin", help="Cài (hoặc gỡ) BepInEx + XUnity.AutoTranslator vào game Unity")
+    s.add_argument("path")
+    s.add_argument("--zip", action="append", help="dùng file zip đã tải sẵn thay vì tải từ GitHub (dùng 2 lần)")
+    s.add_argument("--remove", action="store_true", help="gỡ plugin do KenroriGT đã cài")
+    s.set_defaults(fn=cmd_unity_plugin)
 
     s = sub.add_parser("screen", help="Overlay dịch trực tiếp khi chơi (Visual Novel)")
     s.add_argument("--mode", choices=["clipboard", "ocr"], default="clipboard")

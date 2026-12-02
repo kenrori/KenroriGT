@@ -90,7 +90,7 @@ kenrorigt engines                            :: danh sách engine hỗ trợ
 
 Kết quả cho biết engine, bằng chứng, độ tin cậy, **cách dịch phù hợp** (sửa file / plugin / hook / OCR), công cụ nên dùng. Nếu là Visual Novel, công cụ sẽ gợi ý dùng chế độ dịch màn hình.
 
-### 2. Dịch file game (Ren'Py, RPG Maker MV/MZ, Tyrano)
+### 2. Dịch file game (Ren'Py, RPG Maker MV/MZ, Tyrano, Unity)
 
 ```bat
 kenrorigt extract "D:\Games\MyGame" -o mygame.json --from ja --to vi
@@ -104,12 +104,13 @@ kenrorigt inject mygame.json --font C:\Windows\Fonts\arial.ttf   :: Ren'Py: thay
 kenrorigt remove mygame.json                 :: gỡ bản dịch, game về đúng bản gốc
 ```
 
-**Bản dịch có đè lên bản gốc không?** Không với Ren'Py và RPG Maker MV/MZ:
+**Bản dịch có đè lên bản gốc không?** Không với Ren'Py, RPG Maker MV/MZ và Unity:
 
 | Engine | Cách chèn | File gốc |
 |---|---|---|
 | Ren'Py | Thêm một file riêng `game/zz_kenrorigt_vi.rpy` (bảng tra gắn vào `config.say_menu_text_filter` và `config.replace_text`), và font nếu bạn chọn | Giữ nguyên |
 | RPG Maker MV/MZ | Ghi các file đã dịch vào `data_vi/` cạnh `data/`, thêm plugin `js/plugins/KenroriGT_vi.js` để game đọc bản dịch từ `data_vi/`, và thêm một dòng đăng ký plugin vào `js/plugins.js` | `data/` giữ nguyên |
+| Unity | Ghi `BepInEx/Translation/vi/Text/KenroriGT.txt`; plugin XUnity.AutoTranslator thay chữ khi game hiển thị | Giữ nguyên |
 | TyranoScript | Ghi vào chính file `.ks` (Tyrano không nạp được kịch bản từ thư mục khác) | Sao lưu thành `.ks.bak` |
 
 Với mọi engine, `kenrorigt remove` (hoặc nút *Gỡ bản dịch* trong giao diện) đưa game về đúng bản gốc. Bản dịch vẫn được giữ trong dự án, nên có thể chèn lại bất cứ lúc nào. `kenrorigt patch` đóng gói chỉ những file của bản dịch thành `.zip`, kèm hướng dẫn cài và gỡ, để chia sẻ cho người khác.
@@ -119,6 +120,26 @@ Nếu game Ren'Py chỉ có `.rpa`/`.rpyc`, hãy giải nén bằng unrpa và d�
 - Mã điều khiển như `\C[2] \N[1] [r] [p] {b} %s` được giữ nguyên.
 - `names.json` là bảng thuật ngữ, ví dụ `{"ハロルド": "Harold", "魔王": "Ma Vương"}`.
 - Có cache tại `~/.kenrorigt/cache.sqlite`, nên câu đã dịch sẽ không bị dịch (và tính tiền) lại.
+
+### Game Unity: dịch, sửa, soát lỗi rồi ra patch
+
+Unity đóng gói chữ trong file asset nhị phân, nên KenroriGT không sửa asset mà dùng plugin [XUnity.AutoTranslator](https://github.com/bbepis/XUnity.AutoTranslator) (chạy trên BepInEx) để thay chữ lúc game hiển thị. Trong giao diện, mở game Unity ở bước *Dịch file* sẽ thấy ba bước:
+
+1. **Cài plugin vào game**: KenroriGT tự nhận game là Mono hay IL2CPP, 64 hay 32 bit, rồi tải đúng bản BepInEx (5 cho Mono, 6 bleeding edge cho IL2CPP) và XUnity.AutoTranslator. Chỉ thêm file mới, không đè file nào của game.
+2. **Ghi chữ khi chơi**: bật lên rồi chơi game. Mỗi câu hiện trên màn hình được gửi về KenroriGT, dịch bằng dịch vụ bạn chọn, hiện luôn trong game và thêm vào danh sách để soát. Câu bạn đã sửa sẽ được dùng ngay cho những lần sau.
+3. **Soát lỗi rồi bấm *Chèn vào game***: bản đã soát được ghi vào `KenroriGT.txt` và thay cho bản dịch tự động. Trong game, <kbd>Alt</kbd>+<kbd>R</kbd> nạp lại bản dịch, <kbd>Alt</kbd>+<kbd>T</kbd> chuyển qua lại câu gốc để so.
+
+Ngoài chữ ghi được khi chơi, bước *Trích xuất* còn dò sẵn các câu tiếng Nhật/Trung/Hàn trong asset (file `.assets`, TextAsset như kịch bản Naninovel, CSV, JSON, và `StreamingAssets`), nên bạn có thể dịch trước khi chơi. Bundle nén (`data.unity3d`, AssetBundle) cần gói UnityPy (đã có trong bản `.exe`; bản pip: `pip install -e .[unity]`). Việc dò asset là phỏng đoán: có thể sót câu được ghép lúc chạy, hoặc lẫn vài chuỗi không phải lời thoại; câu nào không hiện trong game thì cũng không ảnh hưởng gì.
+
+*Xuất patch (.zip)* gồm file dịch, cấu hình XUnity chỉ dùng file dịch (không gọi dịch vụ nào), và plugin nếu KenroriGT đã cài, nên người chơi chỉ cần giải nén vào thư mục game. *Gỡ bản dịch* xoá file dịch, trả lại cấu hình XUnity cũ và gỡ plugin nếu KenroriGT đã cài.
+
+```bat
+kenrorigt extract "D:\Games\UnityVN" -o unityvn.json
+kenrorigt unity-plugin "D:\Games\UnityVN"            :: cài BepInEx + XUnity (hoặc --zip a.zip --zip b.zip nếu đã tải sẵn)
+kenrorigt translate unityvn.json --backend gemini
+kenrorigt inject unityvn.json
+kenrorigt patch unityvn.json unityvn_vi.zip
+```
 
 ### 3. Vừa chơi vừa dịch (Visual Novel)
 
@@ -144,10 +165,10 @@ Lưu ý: đặt overlay **ngoài** vùng khung thoại để nó không bị OCR
 
 | Nhóm | Engine |
 |---|---|
-| Nhận diện + trích xuất/chèn | Ren'Py, RPG Maker MV, RPG Maker MZ, TyranoScript |
-| Nhận diện + gợi ý công cụ | RPG Maker XP/VX/VX Ace, WOLF RPG, KiriKiri/krkrZ, SiglusEngine, RealLive, NScripter, BGI/Ethornell, CatSystem2, YU-RIS, Artemis, Majiro, QLIE, Softpal, AdvHD, LiveMaker, Light.vn, Unity, Unreal, Godot, GameMaker, NW.js/Electron, Construct, Pixel Game Maker MV, SRPG Studio, Smile Game Builder |
+| Nhận diện + trích xuất/chèn | Ren'Py, RPG Maker MV, RPG Maker MZ, TyranoScript, Unity (qua XUnity.AutoTranslator) |
+| Nhận diện + gợi ý công cụ | RPG Maker XP/VX/VX Ace, WOLF RPG, KiriKiri/krkrZ, SiglusEngine, RealLive, NScripter, BGI/Ethornell, CatSystem2, YU-RIS, Artemis, Majiro, QLIE, Softpal, AdvHD, LiveMaker, Light.vn, Unreal, Godot, GameMaker, NW.js/Electron, Construct, Pixel Game Maker MV, SRPG Studio, Smile Game Builder |
 
-Với engine chưa có bộ trích xuất, hãy dùng chế độ dịch màn hình, hoặc công cụ chuyên dụng được gợi ý (ví dụ Unity thì dùng BepInEx + XUnity.AutoTranslator).
+Với engine chưa có bộ trích xuất, hãy dùng chế độ dịch màn hình, hoặc công cụ chuyên dụng được gợi ý.
 
 ## Cấu trúc mã
 

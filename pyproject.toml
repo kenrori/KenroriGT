@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kenrorigt"
-version = "0.2.0"
+version = "0.3.0"
 description = "KenroriGT (Kenrori Game Translation): Nhận diện engine game, xem cấu trúc dữ liệu, trích xuất/dịch/chèn text và dịch màn hình cho Visual Novel"
 requires-python = ">=3.10"
 dependencies = ["requests", "pillow"]
@@ -17,7 +17,8 @@ winocr = ["winocr"]
 tesseract = ["pytesseract"]
 rapidocr = ["rapidocr-onnxruntime"]
 mangaocr = ["manga-ocr"]
-all = ["anthropic>=2.16", "mss", "pytesseract"]
+unity = ["UnityPy"]
+all = ["anthropic>=2.16", "mss", "pytesseract", "UnityPy"]
 
 [project.scripts]
 kenrorigt = "kenrorigt.cli:main"
