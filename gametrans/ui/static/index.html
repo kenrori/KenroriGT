@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gametrans</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<script>window.GT_TOKEN = "__TOKEN__";</script>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Các bước">
+    <div class="brand">game<b>trans</b></div>
+    <ol class="steps">
+      <li><button class="step" data-view="scan" aria-current="page"><span class="n">1</span><span><strong>Nhận diện</strong><small>Game làm bằng gì?</small></span></button></li>
+      <li><button class="step" data-view="translate"><span class="n">2</span><span><strong>Dịch file</strong><small>Sửa thẳng vào game</small></span></button></li>
+      <li><button class="step" data-view="play"><span class="n">3</span><span><strong>Chơi &amp; dịch</strong><small>Cửa sổ dịch nổi</small></span></button></li>
+    </ol>
+    <button class="step settings-link" data-view="settings"><span class="n">⚙</span><span><strong>Cài đặt</strong><small id="rail-backend">Cách dịch</small></span></button>
+  </nav>
+
+  <main>
+    <!-- 1. NHẬN DIỆN -->
+    <section class="view" id="view-scan">
+      <form class="dialogue hero" id="scan-form" autocomplete="off">
+        <label class="plate" for="scan-input">Game nào đây?</label>
+        <input id="scan-input" name="target" placeholder="Gõ tên game, hoặc dán đường dẫn thư mục game…" spellcheck="false">
+        <div class="dialogue-actions">
+          <button type="button" class="ghost light" id="browse-btn">Chọn thư mục…</button>
+          <button type="submit" class="advance" id="scan-btn">Kiểm tra <span class="caret" aria-hidden="true">▼</span></button>
+        </div>
+      </form>
+      <p class="hint">Ví dụ: <a href="#" data-example="Steins;Gate">Steins;Gate</a>, <a href="#" data-example="Doki Doki Literature Club">Doki Doki Literature Club</a>, hoặc <code>D:\Games\MyVN</code></p>
+      <div id="scan-result" aria-live="polite"></div>
+    </section>
+
+    <!-- 2. DỊCH FILE -->
+    <section class="view" id="view-translate" hidden>
+      <header class="view-head">
+        <div>
+          <h1 id="tr-title">Dịch file</h1>
+          <p class="sub" id="tr-sub">Chọn một game đã trích xuất lời thoại.</p>
+        </div>
+        <div class="head-actions">
+          <select id="project-select" aria-label="Chọn game"></select>
+          <button class="secondary" id="tr-inject">Chèn vào game</button>
+        </div>
+      </header>
+      <div id="tr-empty" class="empty" hidden>
+        <p>Chưa có game nào. Ở bước <b>Nhận diện</b>, chọn thư mục game Ren'Py, RPG Maker MV/MZ hoặc Tyrano rồi bấm <b>Trích xuất lời thoại</b>.</p>
+        <button class="primary" data-goto="scan">Tới bước Nhận diện</button>
+      </div>
+      <div id="tr-body" hidden>
+        <div class="progress-row">
+          <div class="bar"><i id="tr-bar"></i></div>
+          <span id="tr-count" class="count"></span>
+        </div>
+        <div class="toolbar">
+          <input type="search" id="tr-search" placeholder="Tìm câu, tên nhân vật…">
+          <select id="tr-kind" aria-label="Loại">
+            <option value="">Mọi loại</option><option value="dialogue">Lời thoại</option>
+            <option value="choice">Lựa chọn</option><option value="name">Tên</option>
+            <option value="ui">Giao diện</option><option value="db">Vật phẩm, kỹ năng</option>
+          </select>
+          <select id="tr-status" aria-label="Trạng thái">
+            <option value="">Tất cả</option><option value="todo">Chưa dịch</option><option value="done">Đã dịch</option>
+          </select>
+          <span class="spacer"></span>
+          <button class="ghost" id="tr-try">Dịch thử 20 câu</button>
+          <button class="primary" id="tr-run">Dịch phần còn lại</button>
+        </div>
+        <div class="job" id="tr-job" hidden>
+          <span id="tr-job-text"></span>
+          <button class="ghost small" id="tr-cancel">Dừng</button>
+        </div>
+        <ol class="lines" id="tr-lines"></ol>
+        <div class="pager">
+          <button class="ghost small" id="tr-prev">Trang trước</button>
+          <span id="tr-page"></span>
+          <button class="ghost small" id="tr-next">Trang sau</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. CHƠI & DỊCH -->
+    <section class="view" id="view-play" hidden>
+      <header class="view-head">
+        <div>
+          <h1>Chơi &amp; dịch</h1>
+          <p class="sub">Một cửa sổ nhỏ nằm trên game, hiện bản dịch mỗi khi nhân vật nói câu mới.</p>
+        </div>
+      </header>
+      <fieldset class="choice-tiles">
+        <legend>Lấy chữ từ game bằng cách nào?</legend>
+        <label class="tile">
+          <input type="radio" name="screen_mode" value="clipboard">
+          <span class="tile-body">
+            <strong>Hook chữ</strong>
+            <span>Dùng kèm Textractor hoặc LunaHook. Lấy chữ thẳng từ game nên chính xác nhất.</span>
+          </span>
+        </label>
+        <label class="tile">
+          <input type="radio" name="screen_mode" value="ocr">
+          <span class="tile-body">
+            <strong>Đọc màn hình (OCR)</strong>
+            <span>Không cần cài gì thêm vào game. Bạn khoanh vùng khung thoại một lần.</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <div class="play-grid">
+        <div>
+          <h2>Chuẩn bị</h2>
+          <ol class="checklist" id="play-steps-clipboard">
+            <li>Mở game và Textractor (hoặc LunaHook).</li>
+            <li>Trong Textractor: <b>Attach to game</b>, chọn đúng dòng chữ đang chạy theo lời thoại.</li>
+            <li>Bật extension <b>Copy to Clipboard</b>.</li>
+            <li>Bấm <b>Mở cửa sổ dịch</b> bên cạnh.</li>
+          </ol>
+          <ol class="checklist" id="play-steps-ocr" hidden>
+            <li>Mở game ở chế độ cửa sổ hoặc toàn màn hình không viền.</li>
+            <li>Bấm <b>Mở cửa sổ dịch</b>, rồi kéo chuột quanh khung thoại của game.</li>
+            <li>Kéo cửa sổ dịch ra chỗ không che khung thoại.</li>
+          </ol>
+          <label class="field" id="ocr-field" hidden>
+            <span>Công cụ đọc chữ</span>
+            <select id="play-ocr">
+              <option value="winocr">Windows OCR (có sẵn, cần gói ngôn ngữ Nhật)</option>
+              <option value="manga-ocr">manga-ocr (chính xác nhất cho tiếng Nhật)</option>
+              <option value="rapidocr">RapidOCR (nhanh, tốt cho tiếng Trung)</option>
+              <option value="tesseract">Tesseract</option>
+              <option value="claude">Claude đọc ảnh và dịch luôn</option>
+            </select>
+          </label>
+        </div>
+        <div class="overlay-preview" aria-hidden="true">
+          <div class="ov-bar"><span>Chọn vùng</span><span>Tạm dừng</span><span>Gốc</span><span>A+</span><span>A-</span><i></i><span>✕</span></div>
+          <p class="ov-orig">「先輩、今日も一緒に帰りませんか？」</p>
+          <p class="ov-tl">“Tiền bối, hôm nay mình lại về cùng nhau nhé?”</p>
+        </div>
+      </div>
+      <div class="play-actions">
+        <button class="primary big" id="play-start">Mở cửa sổ dịch</button>
+        <button class="ghost" id="play-stop" hidden>Đóng cửa sổ dịch</button>
+        <span id="play-status" class="status"></span>
+      </div>
+      <pre id="play-log" class="log" hidden></pre>
+    </section>
+
+    <!-- CÀI ĐẶT -->
+    <section class="view" id="view-settings" hidden>
+      <header class="view-head"><div><h1>Cài đặt</h1><p class="sub">Áp dụng cho cả dịch file và cửa sổ dịch.</p></div></header>
+      <form id="settings-form" class="settings">
+        <fieldset class="choice-tiles three">
+          <legend>Dịch bằng</legend>
+          <label class="tile"><input type="radio" name="backend" value="claude"><span class="tile-body"><strong>Claude</strong><span>Hiểu ngữ cảnh, xưng hô tự nhiên. Cần API key, tính phí theo lượng chữ.</span></span></label>
+          <label class="tile"><input type="radio" name="backend" value="google"><span class="tile-body"><strong>Google Dịch</strong><span>Miễn phí, nhanh. Dịch sát chữ, đôi khi bị giới hạn.</span></span></label>
+          <label class="tile"><input type="radio" name="backend" value="ollama"><span class="tile-body"><strong>Ollama</strong><span>Chạy model trên máy, miễn phí và offline. Cần cài Ollama.</span></span></label>
+        </fieldset>
+
+        <div class="row">
+          <label class="field"><span>Ngôn ngữ gốc</span>
+            <select name="src"><option value="ja">Tiếng Nhật</option><option value="zh-CN">Tiếng Trung giản thể</option><option value="zh-TW">Tiếng Trung phồn thể</option><option value="ko">Tiếng Hàn</option><option value="en">Tiếng Anh</option></select></label>
+          <label class="field"><span>Dịch sang</span>
+            <select name="tgt"><option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option></select></label>
+        </div>
+
+        <div class="claude-only">
+          <label class="field"><span>API key của Anthropic</span>
+            <input name="api_key" type="password" placeholder="sk-ant-…" autocomplete="off">
+            <small id="key-state"></small></label>
+          <label class="field"><span>Độ kỹ khi dịch file</span>
+            <select name="effort"><option value="low">Nhanh</option><option value="medium">Cân bằng</option><option value="high">Kỹ</option></select></label>
+        </div>
+        <label class="field model-field"><span>Model</span><input name="model" id="model-input" placeholder="claude-opus-5-5"><small>Để trống để dùng mặc định.</small></label>
+
+        <label class="field"><span>Văn phong</span>
+          <input name="style" placeholder="Ví dụ: giọng học đường, nhân vật chính xưng tớ – cậu với bạn bè"></label>
+
+        <div class="field">
+          <span>Bảng tên riêng</span>
+          <small>Tên nhân vật, địa danh… luôn được dịch giống nhau trong cả game.</small>
+          <table class="glossary"><thead><tr><th>Tên gốc</th><th>Dịch thành</th><th></th></tr></thead><tbody id="glossary-rows"></tbody></table>
+          <button type="button" class="ghost small" id="glossary-add">Thêm tên</button>
+        </div>
+        <div class="play-actions"><button class="primary" type="submit">Lưu cài đặt</button></div>
+      </form>
+    </section>
+  </main>
+</div>
+
+<dialog id="browser">
+  <form method="dialog" class="browser">
+    <h2>Chọn thư mục game</h2>
+    <p class="crumb" id="browser-path"></p>
+    <ul id="browser-list"></ul>
+    <div class="browser-actions">
+      <button value="cancel" class="ghost">Huỷ</button>
+      <button value="ok" class="primary" id="browser-ok">Chọn thư mục này</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="inject-dialog">
+  <form method="dialog" class="browser">
+    <h2>Chèn bản dịch vào game</h2>
+    <p>File gốc được sao lưu trước khi sửa. Với Ren'Py, bản dịch nằm trong một file riêng, xoá đi là game về như cũ.</p>
+    <label class="field rpg-only"><span>Ngắt dòng sau bao nhiêu ký tự (RPG Maker)</span><input type="number" id="inject-wrap" min="20" max="120" placeholder="Để trống nếu không ngắt"></label>
+    <label class="field renpy-only"><span>Font có dấu tiếng Việt (Ren'Py, không bắt buộc)</span><input id="inject-font" placeholder="C:\Windows\Fonts\arial.ttf"></label>
+    <div class="browser-actions">
+      <button value="cancel" class="ghost">Huỷ</button>
+      <button value="ok" class="primary">Chèn vào game</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

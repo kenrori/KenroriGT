@@ -214,9 +214,21 @@ def cmd_screen(a) -> int:
     return 0
 
 
+def cmd_ui(a) -> int:
+    from .ui.server import serve
+
+    serve(port=a.port, open_window=not a.no_window)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gametrans", description="Công cụ nhận diện engine & dịch game.")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("ui", help="Mở giao diện đồ hoạ")
+    s.add_argument("--port", type=int, default=0)
+    s.add_argument("--no-window", action="store_true", help="chỉ chạy máy chủ, không mở cửa sổ")
+    s.set_defaults(fn=cmd_ui)
 
     s = sub.add_parser("scan", help="Gõ TÊN GAME hoặc đường dẫn THƯ MỤC GAME → engine + cách dịch")
     s.add_argument("target")
@@ -303,7 +315,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    a = build_parser().parse_args(argv)
+    a = build_parser().parse_args(argv if argv is not None else (sys.argv[1:] or ["ui"]))
     try:
         return a.fn(a)
     except (FileNotFoundError, NotADirectoryError, KeyError) as e:

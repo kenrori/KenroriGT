@@ -1,0 +1,427 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(path, body) {
+  const opt = { headers: { "X-Token": window.GT_TOKEN } };
+  if (body !== undefined) {
+    opt.method = "POST";
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({ error: `Lỗi máy chủ (${r.status})` }));
+  if (!r.ok) throw new Error(data.error || `Lỗi ${r.status}`);
+  return data;
+}
+
+let toastTimer;
+function toast(msg, isErr = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.toggle("err", isErr);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), isErr ? 7000 : 3500);
+}
+
+/* ---------------- điều hướng ---------------- */
+function show(view) {
+  $$(".view").forEach((v) => (v.hidden = v.id !== `view-${view}`));
+  $$(".step").forEach((b) => (b.dataset.view === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  if (view === "translate") loadProjects();
+  if (view === "play") refreshScreen();
+  history.replaceState(null, "", `#${view}`);
+  window.scrollTo(0, 0);
+}
+$$(".step").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+document.addEventListener("click", (e) => {
+  const g = e.target.closest("[data-goto]");
+  if (g) show(g.dataset.goto);
+});
+
+/* ---------------- 1. nhận diện ---------------- */
+const METHOD = {
+  file: "Dịch thẳng vào file dữ liệu của game",
+  plugin: "Cài plugin dịch chạy bên trong game",
+  hook: "Hook chữ hoặc đọc màn hình khi chơi",
+  ocr: "Đọc màn hình khi chơi",
+};
+const CONF = { "cao": 3, "trung bình": 2, "thấp": 1 };
+
+$("#scan-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const target = $("#scan-input").value.trim();
+  const out = $("#scan-result");
+  if (!target) { $("#scan-input").focus(); return; }
+  $("#scan-btn").disabled = true;
+  out.innerHTML = `<div class="loading">Đang kiểm tra…</div>`;
+  try {
+    const r = await api("/api/scan", { target });
+    out.innerHTML = r.kind === "folder" ? renderFolder(r) : renderLookup(r);
+  } catch (err) {
+    out.innerHTML = `<div class="error">${esc(err.message)}</div>`;
+  } finally {
+    $("#scan-btn").disabled = false;
+  }
+});
+$$("[data-example]").forEach((a) => a.addEventListener("click", (e) => {
+  e.preventDefault();
+  $("#scan-input").value = a.dataset.example;
+  $("#scan-form").requestSubmit();
+}));
+
+function nextSteps(eng, folder) {
+  const items = [];
+  if (eng.extractor && folder) {
+    items.push(`<div class="next-item lead"><h3>Dịch thẳng vào game</h3>
+      <p>Lấy toàn bộ lời thoại ra để dịch và sửa từng câu, rồi chèn lại vào game.</p>
+      <button class="primary" data-extract="${esc(folder)}" data-engine="${esc(eng.id)}">Trích xuất lời thoại</button></div>`);
+  }
+  if (eng.is_vn || !eng.extractor) {
+    items.push(`<div class="next-item ${items.length ? "" : "lead"}"><h3>Vừa chơi vừa dịch</h3>
+      <p>Mở cửa sổ dịch nổi trên game. Không cần sửa file nào.</p>
+      <button class="${items.length ? "secondary" : "primary"}" data-goto="play">Mở cửa sổ dịch</button></div>`);
+  }
+  if (eng.tools.length) {
+    items.push(`<div class="next-item"><h3>Công cụ hợp với engine này</h3><ul class="tools">${eng.tools.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`);
+  }
+  return `<div class="next">${items.join("")}</div>`;
+}
+
+function verdict(eng, extra = "") {
+  const tags = [
+    eng.is_vn ? `<span class="tag vn">Visual Novel</span>` : "",
+    eng.extractor ? `<span class="tag ok">gametrans trích xuất được</span>` : "",
+    `<span class="tag">${esc(METHOD[eng.method])}</span>`,
+  ].join("");
+  return `<div class="verdict"><span class="label">Engine</span>
+    <div class="engine">${esc(eng.name)}</div>${extra}<div class="tags">${tags}</div></div>`;
+}
+
+function renderFolder(r) {
+  if (!r.detections.length) {
+    return `<div class="result"><div class="error">Không nhận ra engine của <b>${esc(r.name)}</b>. Bạn vẫn có thể vừa chơi vừa dịch bằng cách đọc màn hình.</div>
+      <div class="next"><div class="next-item lead"><h3>Vừa chơi vừa dịch</h3><p>Không cần biết engine.</p><button class="primary" data-goto="play">Mở cửa sổ dịch</button></div></div>
+      ${structureHtml(r)}</div>`;
+  }
+  const [top, ...rest] = r.detections;
+  const bars = [1, 2, 3].map((i) => `<i class="${i <= CONF[top.confidence] ? "on" : ""}"></i>`).join("");
+  const meter = `<div class="meter" title="Độ tin cậy">${bars}<span>Độ tin cậy ${esc(top.confidence)}</span></div>`;
+  const others = rest.filter((d) => d.score >= 4);
+  return `<div class="result">
+    ${verdict(top, meter)}
+    ${top.notes ? `<p class="note">${esc(top.notes)}</p>` : ""}
+    ${nextSteps(top, r.path)}
+    <details><summary>Vì sao là ${esc(top.name)}?</summary>
+      <ul class="evidence">${top.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>
+      ${others.length ? `<p class="others">Cũng có dấu hiệu của: ${others.map((d) => esc(d.name)).join(", ")}</p>` : ""}
+    </details>
+    ${structureHtml(r)}
+  </div>`;
+}
+
+function structureHtml(r) {
+  const max = Math.max(1, ...r.stats.by_ext.map((x) => x.size));
+  const bars = r.stats.by_ext.map((x) => `<li><span>${esc(x.ext)}</span>
+      <span class="b"><i style="width:${Math.max(2, (x.size / max) * 100)}%"></i></span>
+      <span class="s">${esc(x.size_h)}</span></li>`).join("");
+  const scripts = r.stats.scripts.length
+    ? `<h2 style="margin-top:20px">File có thể chứa lời thoại</h2><ul class="tools">${r.stats.scripts.map((s) => `<li>${esc(s.path)} <span class="others">${esc(s.size)}</span></li>`).join("")}</ul>` : "";
+  return `<div class="details">
+    <div><h2>Cấu trúc thư mục</h2><pre class="tree">${esc(r.tree)}</pre></div>
+    <div><h2>${r.stats.total_files} file, ${esc(r.stats.total_size)}</h2><ul class="ext-bars">${bars}</ul>${scripts}</div>
+  </div>`;
+}
+
+function renderLookup(r) {
+  if (!r.results.length) {
+    return `<div class="error">Không tìm thấy “${esc(r.query)}” trên VNDB hay PCGamingWiki. Thử tên tiếng Anh hoặc tiếng Nhật, hoặc chọn thẳng thư mục game.</div>`;
+  }
+  const best = r.results.find((x) => x.engine);
+  const head = best ? verdict(best.engine) + (best.engine.notes ? `<p class="note">${esc(best.engine.notes)}</p>` : "") + nextSteps(best.engine, null) : "";
+  const cards = r.results.map((x) => `<div class="lookup-card">
+      <span class="src">Theo ${esc(x.source)}</span>
+      <span class="title">${esc(x.title)}</span>
+      <span>Engine ghi nhận: <b>${x.engines.length ? x.engines.map(esc).join(", ") : "chưa có dữ liệu"}</b></span>
+      ${x.is_vn && !x.engine ? `<span>Đây là Visual Novel, có thể dùng <a href="#" data-goto="play">cửa sổ dịch</a>.</span>` : ""}
+    </div>`).join("");
+  const tip = best && best.engine.extractor
+    ? `<p class="hint">Muốn dịch thẳng vào file? Chọn thư mục cài đặt của game ở ô phía trên.</p>` : "";
+  return `<div class="result">${head}${tip}<div>${cards}</div></div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-extract]");
+  if (!b) return;
+  b.disabled = true;
+  b.textContent = "Đang trích xuất…";
+  try {
+    const p = await api("/api/extract", { path: b.dataset.extract, engine: b.dataset.engine });
+    toast(`Đã lấy ${p.total} dòng chữ từ ${p.name}.`);
+    currentProject = p.name;
+    show("translate");
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    b.disabled = false;
+    b.textContent = "Trích xuất lời thoại";
+  }
+});
+
+/* ---------------- chọn thư mục ---------------- */
+let browsePath = "";
+async function browse(path) {
+  try {
+    const r = await api(`/api/browse?path=${encodeURIComponent(path)}`);
+    browsePath = r.path;
+    $("#browser-path").textContent = r.path || "Ổ đĩa";
+    $("#browser-ok").disabled = !r.path;
+    const up = r.parent !== null && r.parent !== undefined ? `<li><button type="button" class="up" data-p="${esc(r.parent)}">↑ Thư mục cha</button></li>` : "";
+    $("#browser-list").innerHTML = up + (r.dirs.length
+      ? r.dirs.map((d) => `<li><button type="button" data-p="${esc(d.path)}">${esc(d.name)}</button></li>`).join("")
+      : `<li><p style="padding:12px 14px">Không có thư mục con.</p></li>`);
+  } catch (err) { toast(err.message, true); }
+}
+$("#browser-list").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-p]");
+  if (b) browse(b.dataset.p);
+});
+$("#browse-btn").addEventListener("click", () => {
+  const cur = $("#scan-input").value.trim();
+  browse(/[\\/]/.test(cur) ? cur : "");
+  $("#browser").showModal();
+});
+$("#browser").addEventListener("close", () => {
+  if ($("#browser").returnValue === "ok" && browsePath) {
+    $("#scan-input").value = browsePath;
+    $("#scan-form").requestSubmit();
+  }
+});
+
+/* ---------------- 2. dịch file ---------------- */
+let currentProject = null;
+let projects = [];
+let page = 0;
+const PAGE = 60;
+let jobTimer = null;
+
+async function loadProjects() {
+  const r = await api("/api/projects");
+  projects = r.projects;
+  $("#tr-empty").hidden = projects.length > 0;
+  $("#tr-body").hidden = projects.length === 0;
+  $(".head-actions").hidden = projects.length === 0;
+  if (!projects.length) return;
+  if (!projects.some((p) => p.name === currentProject)) currentProject = projects[0].name;
+  $("#project-select").innerHTML = projects.map((p) => `<option value="${esc(p.name)}" ${p.name === currentProject ? "selected" : ""}>${esc(p.name)} (${p.done}/${p.total})</option>`).join("");
+  page = 0;
+  loadLines();
+}
+$("#project-select").addEventListener("change", (e) => { currentProject = e.target.value; page = 0; loadLines(); });
+
+function updateSummary(s) {
+  $("#tr-title").textContent = s.name;
+  $("#tr-sub").textContent = `${engineName(s.engine)}, thư mục ${s.root}`;
+  const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+  $("#tr-bar").style.width = `${pct}%`;
+  $("#tr-count").textContent = `${s.done} / ${s.total} dòng (${pct}%)`;
+  $("#tr-run").textContent = s.done >= s.total ? "Đã dịch hết" : `Dịch ${s.total - s.done} dòng còn lại`;
+  $("#tr-run").disabled = s.done >= s.total || !!jobTimer;
+  $("#tr-try").disabled = s.done >= s.total || !!jobTimer;
+  const opt = $(`#project-select option[value="${CSS.escape(s.name)}"]`);
+  if (opt) opt.textContent = `${s.name} (${s.done}/${s.total})`;
+  $(".rpg-only").hidden = !s.engine.startsWith("rpgmaker");
+  $(".renpy-only").hidden = s.engine !== "renpy";
+}
+const ENGINE_NAMES = { renpy: "Ren'Py", rpgmaker_mv: "RPG Maker MV", rpgmaker_mz: "RPG Maker MZ", tyrano: "TyranoScript" };
+const engineName = (id) => ENGINE_NAMES[id] || id;
+const KIND = { dialogue: "", choice: "Lựa chọn", name: "Tên", ui: "Giao diện", db: "Dữ liệu" };
+
+async function loadLines() {
+  if (!currentProject) return;
+  const q = new URLSearchParams({
+    name: currentProject, offset: page * PAGE, limit: PAGE,
+    q: $("#tr-search").value, kind: $("#tr-kind").value, status: $("#tr-status").value,
+  });
+  const r = await api(`/api/entries?${q}`);
+  updateSummary(r.summary);
+  const list = $("#tr-lines");
+  list.innerHTML = r.entries.length ? r.entries.map((e) => `
+    <li class="line ${e.translation ? "" : "todo"}" data-id="${esc(e.id)}">
+      <div class="who">${esc(e.speaker || (e.kind === "dialogue" ? "Người dẫn truyện" : KIND[e.kind]))}<small>${esc(e.file.split("/").pop())}</small></div>
+      <div class="orig" lang="${esc(r.summary.src)}">${esc(e.text)}</div>
+      <div><textarea rows="${Math.min(6, Math.max(2, e.text.split("\n").length + 1))}" aria-label="Bản dịch" placeholder="Chưa dịch">${esc(e.translation)}</textarea><div class="saved"></div></div>
+    </li>`).join("") : `<li class="line"><div></div><div class="orig">Không có dòng nào khớp bộ lọc.</div></li>`;
+  const pages = Math.max(1, Math.ceil(r.count / PAGE));
+  $("#tr-page").textContent = `Trang ${page + 1} / ${pages}, ${r.count} dòng`;
+  $("#tr-prev").disabled = page === 0;
+  $("#tr-next").disabled = page + 1 >= pages;
+}
+
+let searchTimer;
+$("#tr-search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { page = 0; loadLines(); }, 250); });
+$("#tr-kind").addEventListener("change", () => { page = 0; loadLines(); });
+$("#tr-status").addEventListener("change", () => { page = 0; loadLines(); });
+$("#tr-prev").addEventListener("click", () => { page--; loadLines(); window.scrollTo(0, 0); });
+$("#tr-next").addEventListener("click", () => { page++; loadLines(); window.scrollTo(0, 0); });
+
+// Sửa tay: lưu khi rời ô nhập.
+$("#tr-lines").addEventListener("focusout", async (e) => {
+  const ta = e.target.closest("textarea");
+  if (!ta || ta.value === ta.defaultValue) return;
+  const li = ta.closest(".line");
+  try {
+    await api("/api/entry", { name: currentProject, id: li.dataset.id, translation: ta.value });
+    ta.defaultValue = ta.value;
+    li.classList.toggle("todo", !ta.value);
+    $(".saved", li).textContent = "Đã lưu";
+    setTimeout(() => ($(".saved", li).textContent = ""), 1500);
+  } catch (err) { toast(err.message, true); }
+});
+
+async function startJob(body) {
+  try {
+    const { job } = await api("/api/translate", { name: currentProject, ...body });
+    $("#tr-job").hidden = false;
+    $("#tr-run").disabled = $("#tr-try").disabled = true;
+    $("#tr-job-text").textContent = "Đang bắt đầu dịch…";
+    jobTimer = setInterval(async () => {
+      const j = await api(`/api/job?id=${job}`);
+      $("#tr-job").dataset.id = job;
+      $("#tr-job-text").textContent = `Đang dịch ${j.done} / ${j.total} dòng…`;
+      if (j.state !== "running") {
+        clearInterval(jobTimer);
+        jobTimer = null;
+        $("#tr-job").hidden = true;
+        $("#tr-try").disabled = false;
+        if (j.state === "error") toast(`Dịch bị lỗi: ${j.error}`, true);
+        else if (j.state === "cancelled") toast(`Đã dừng sau ${j.done} dòng.`);
+        else toast(`Đã dịch ${j.done} dòng.`);
+        loadLines();
+      } else if (j.done) {
+        loadLines();
+      }
+    }, 1500);
+  } catch (err) { toast(err.message, true); }
+}
+$("#tr-run").addEventListener("click", () => startJob({}));
+$("#tr-try").addEventListener("click", () => startJob({ limit: 20 }));
+$("#tr-cancel").addEventListener("click", () => api("/api/cancel", { id: $("#tr-job").dataset.id }));
+
+$("#tr-inject").addEventListener("click", () => $("#inject-dialog").showModal());
+$("#inject-dialog").addEventListener("close", async () => {
+  if ($("#inject-dialog").returnValue !== "ok") return;
+  try {
+    const r = await api("/api/inject", {
+      name: currentProject,
+      wrap: Number($("#inject-wrap").value) || null,
+      font: $("#inject-font").value.trim() || null,
+    });
+    toast(`Đã chèn bản dịch vào ${r.files.length} file. Mở game để xem.`);
+  } catch (err) { toast(err.message, true); }
+});
+
+/* ---------------- 3. chơi & dịch ---------------- */
+function syncPlayMode() {
+  const mode = $('input[name="screen_mode"]:checked')?.value || "clipboard";
+  $("#play-steps-clipboard").hidden = mode !== "clipboard";
+  $("#play-steps-ocr").hidden = mode !== "ocr";
+  $("#ocr-field").hidden = mode !== "ocr";
+}
+$$('input[name="screen_mode"]').forEach((r) => r.addEventListener("change", syncPlayMode));
+
+let screenTimer = null;
+async function refreshScreen() {
+  const s = await api("/api/screen");
+  $("#play-start").hidden = s.running;
+  $("#play-stop").hidden = !s.running;
+  $("#play-status").textContent = s.running ? "Cửa sổ dịch đang mở." : "";
+  $("#play-status").classList.toggle("on", s.running);
+  const log = $("#play-log");
+  log.hidden = !(s.log && s.exit_code);
+  if (s.log && s.exit_code) log.textContent = `Cửa sổ dịch đã đóng do lỗi:\n${s.log}`;
+  if (s.running && !screenTimer) screenTimer = setInterval(refreshScreen, 2000);
+  if (!s.running && screenTimer) { clearInterval(screenTimer); screenTimer = null; }
+}
+$("#play-start").addEventListener("click", async () => {
+  const mode = $('input[name="screen_mode"]:checked').value;
+  if (mode === "ocr" && $("#play-ocr").value === "claude" && settings.backend !== "claude") {
+    toast("“Claude đọc ảnh” cần chọn Claude trong Cài đặt.", true);
+    return;
+  }
+  try {
+    await api("/api/screen/start", { screen_mode: mode, ocr: $("#play-ocr").value });
+    toast(mode === "ocr" ? "Đã mở cửa sổ dịch. Kéo chuột quanh khung thoại của game." : "Đã mở cửa sổ dịch. Chơi game, chữ sẽ được dịch tự động.");
+    refreshScreen();
+  } catch (err) { toast(err.message, true); }
+});
+$("#play-stop").addEventListener("click", async () => { await api("/api/screen/stop", {}); refreshScreen(); });
+
+/* ---------------- cài đặt ---------------- */
+let settings = {};
+const BACKEND_NAMES = { claude: "Đang dùng Claude", google: "Đang dùng Google Dịch", ollama: "Đang dùng Ollama" };
+
+function glossaryRow(k = "", v = "") {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input class="g-k" value="${esc(k)}" aria-label="Tên gốc"></td><td><input class="g-v" value="${esc(v)}" aria-label="Dịch thành"></td>
+    <td><button type="button" class="icon-btn" aria-label="Xoá">✕</button></td>`;
+  $(".icon-btn", tr).addEventListener("click", () => tr.remove());
+  $("#glossary-rows").append(tr);
+}
+$("#glossary-add").addEventListener("click", () => { glossaryRow(); $("#glossary-rows tr:last-child input").focus(); });
+
+function syncBackend() {
+  const b = $('#settings-form input[name="backend"]:checked')?.value;
+  $(".claude-only").hidden = b !== "claude";
+  $(".model-field").hidden = b === "google";
+  $("#model-input").placeholder = b === "ollama" ? "qwen2.5:7b" : "claude-opus-5-5";
+}
+$$('#settings-form input[name="backend"]').forEach((r) => r.addEventListener("change", syncBackend));
+
+async function loadSettings() {
+  settings = await api("/api/settings");
+  const f = $("#settings-form");
+  const radio = $(`input[name="backend"][value="${settings.backend}"]`, f);
+  if (radio) radio.checked = true;
+  for (const k of ["src", "tgt", "effort", "model", "style"]) f.elements[k].value = settings[k] || "";
+  f.elements.api_key.value = "";
+  $("#key-state").textContent = settings.api_key_from_env ? "Đang dùng key từ biến môi trường ANTHROPIC_API_KEY."
+    : settings.has_api_key ? "Đã lưu key. Nhập key mới để thay." : "Chưa có key. Lấy key tại console.anthropic.com.";
+  $("#glossary-rows").innerHTML = "";
+  Object.entries(settings.glossary || {}).forEach(([k, v]) => glossaryRow(k, v));
+  if (!Object.keys(settings.glossary || {}).length) glossaryRow();
+  $(`input[name="screen_mode"][value="${settings.screen_mode || "clipboard"}"]`).checked = true;
+  $("#play-ocr").value = settings.ocr || "winocr";
+  $("#rail-backend").textContent = BACKEND_NAMES[settings.backend] || "Cách dịch";
+  syncBackend();
+  syncPlayMode();
+}
+
+$("#settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const glossary = {};
+  $$("#glossary-rows tr").forEach((tr) => {
+    const k = $(".g-k", tr).value.trim();
+    if (k) glossary[k] = $(".g-v", tr).value.trim();
+  });
+  const body = {
+    backend: $('input[name="backend"]:checked', f).value,
+    src: f.elements.src.value, tgt: f.elements.tgt.value, effort: f.elements.effort.value,
+    model: f.elements.model.value.trim(), style: f.elements.style.value.trim(), glossary,
+  };
+  if (f.elements.api_key.value.trim()) body.api_key = f.elements.api_key.value.trim();
+  try {
+    await api("/api/settings", body);
+    await loadSettings();
+    toast("Đã lưu cài đặt.");
+  } catch (err) { toast(err.message, true); }
+});
+
+/* ---------------- khởi động ---------------- */
+loadSettings().catch((err) => toast(err.message, true));
+const startView = (location.hash || "").slice(1);
+show(["scan", "translate", "play", "settings"].includes(startView) ? startView : "scan");
+$("#scan-input").focus();

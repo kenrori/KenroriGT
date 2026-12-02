@@ -11,7 +11,7 @@ Công cụ dòng lệnh (Python) để:
 
 ```bat
 cd gametrans
-pip install -e .[claude,screen]
+pip install -e .[claude,screen,desktop]
 :: OCR: chọn MỘT trong các gói sau
 pip install winocr            :: dùng OCR có sẵn của Windows (cần cài gói ngôn ngữ Nhật trong Settings)
 pip install manga-ocr         :: chính xác nhất cho tiếng Nhật (nặng, cần torch)
@@ -21,7 +21,22 @@ pip install rapidocr-onnxruntime
 Nếu dịch bằng Claude: đặt biến môi trường `ANTHROPIC_API_KEY` (hoặc chạy `ant auth login`).
 Không có key thì dùng `--backend google` (miễn phí, không chính thức) hoặc `--backend ollama` (model chạy trên máy).
 
-## Dùng
+## Giao diện đồ hoạ
+
+```bat
+gametrans ui          :: hoặc chỉ gõ: gametrans
+```
+
+Giao diện mở trong cửa sổ riêng nếu đã cài `pip install pywebview` (gói `.[desktop]`), nếu không thì mở trong trình duyệt. Mọi thứ chạy trên máy bạn, không gửi lên đâu ngoài dịch vụ dịch bạn chọn.
+
+- **1. Nhận diện**: gõ tên game hoặc bấm *Chọn thư mục…*, rồi bấm *Kiểm tra*. Bạn sẽ thấy engine, độ tin cậy, cấu trúc thư mục, và nút cho bước tiếp theo.
+- **2. Dịch file**: xem từng câu gốc bên cạnh bản dịch, sửa tay (tự lưu khi rời ô), lọc theo loại hoặc chưa dịch, *Dịch thử 20 câu*, *Dịch phần còn lại*, *Chèn vào game*.
+- **3. Chơi & dịch**: chọn hook chữ hoặc đọc màn hình, rồi bấm *Mở cửa sổ dịch*.
+- **Cài đặt**: chọn Claude, Google Dịch hoặc Ollama; ngôn ngữ; API key; văn phong; bảng tên riêng.
+
+Cài đặt và các game đã trích xuất được lưu trong `~/.gametrans/`. API key nhập trong giao diện được lưu dạng chữ thường trong `~/.gametrans/settings.json`; nếu không muốn, hãy đặt biến môi trường `ANTHROPIC_API_KEY` thay vào đó.
+
+## Dùng bằng dòng lệnh
 
 ### 1. Game này làm bằng engine gì?
 
@@ -94,6 +109,7 @@ gametrans/
   translators.py    Claude / Google / Ollama + cache + glossary + giữ mã điều khiển
   extractors/       renpy.py, rpgmaker_mv.py, tyrano.py
   screen/           overlay.py (Tk), pipeline.py (phát hiện đổi câu, luồng dịch), ocr.py
+  ui/               server.py (API chạy trên máy) + static/ (HTML, CSS, JS)
 tests/              pytest
 ```
 

@@ -1,0 +1,95 @@
+import json
+import threading
+import time
+import urllib.parse
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from gametrans.ui import server
+from test_gametrans import mv_game
+
+
+@pytest.fixture
+def srv(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setattr(server, "HOME", home)
+    monkeypatch.setattr(server, "PROJECTS", home / "projects")
+    monkeypatch.setattr(server, "SETTINGS", home / "settings.json")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler("tok"))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def call(path, body=None, token="tok"):
+        req = urllib.request.Request(base + path, headers={"X-Token": token, "Content-Type": "application/json"},
+                                     data=None if body is None else json.dumps(body).encode())
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    yield call, base
+    httpd.shutdown()
+
+
+def test_index_has_token(srv):
+    _, base = srv
+    html = urllib.request.urlopen(base + "/").read().decode()
+    assert 'GT_TOKEN = "tok"' in html
+
+
+def test_rejects_bad_token(srv):
+    call, _ = srv
+    code, data = call("/api/settings", token="wrong")
+    assert code == 403 and "error" in data
+
+
+def test_full_flow(srv, tmp_path):
+    call, _ = srv
+    game = tmp_path / "HeroJourney"
+    mv_game(game)
+    code, r = call("/api/scan", {"target": str(game)})
+    assert code == 200 and r["detections"][0]["id"] == "rpgmaker_mv" and r["detections"][0]["extractor"]
+    code, r = call("/api/scan", {"target": str(tmp_path / "nope")})
+    assert code == 400 and "Không tìm thấy" in r["error"]
+
+    code, p = call("/api/extract", {"path": str(game)})
+    assert code == 200 and p["name"] == "HeroJourney" and p["total"] > 0
+
+    call("/api/settings", {"backend": "echo"})
+    _, job = call("/api/translate", {"name": "HeroJourney", "limit": 3})
+    for _ in range(50):
+        _, j = call(f"/api/job?id={job['job']}")
+        if j["state"] != "running":
+            break
+        time.sleep(0.05)
+    assert j["state"] == "done" and j["done"] == 3
+
+    _, page = call("/api/entries?name=HeroJourney&status=done")
+    assert page["count"] == 3
+    first = page["entries"][0]
+    call("/api/entry", {"name": "HeroJourney", "id": first["id"], "translation": "Làng Khởi Đầu"})
+    _, page = call("/api/entries?name=HeroJourney&q=" + urllib.parse.quote("khởi"))
+    assert page["entries"][0]["translation"] == "Làng Khởi Đầu"
+
+    code, r = call("/api/inject", {"name": "HeroJourney"})
+    assert code == 200 and r["files"]
+    assert "Làng Khởi Đầu" in (game / first["file"]).read_text(encoding="utf-8")
+
+    # trích xuất lại giữ bản dịch cũ
+    _, p = call("/api/extract", {"path": str(game)})
+    assert p["done"] == 3
+
+
+def test_project_name_traversal(srv):
+    call, _ = srv
+    code, r = call("/api/entries?name=../../etc/passwd")
+    assert code == 400
+
+
+def test_settings_hide_key(srv):
+    call, _ = srv
+    _, s = call("/api/settings", {"api_key": "sk-ant-secret", "glossary": {"ハロルド": "Harold"}})
+    assert "api_key" not in s and s["has_api_key"] and s["glossary"] == {"ハロルド": "Harold"}
