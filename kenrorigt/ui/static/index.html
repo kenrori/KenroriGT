@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>gametrans</title>
+<title>KenroriGT – Kenrori Game Translation</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;800&display=swap">
 <link rel="stylesheet" href="/style.css">
@@ -12,10 +12,10 @@
 <body>
 <div class="app">
   <nav class="rail" aria-label="Các bước">
-    <div class="brand">game<b>trans</b></div>
+    <div class="brand">Kenrori<b>GT</b><small>Kenrori Game Translation</small></div>
     <ol class="steps">
       <li><button class="step" data-view="scan" aria-current="page"><span class="n">1</span><span><strong>Nhận diện</strong><small>Game làm bằng gì?</small></span></button></li>
-      <li><button class="step" data-view="translate"><span class="n">2</span><span><strong>Dịch file</strong><small>Sửa thẳng vào game</small></span></button></li>
+      <li><button class="step" data-view="translate"><span class="n">2</span><span><strong>Dịch file</strong><small>Tạo bản dịch cho game</small></span></button></li>
       <li><button class="step" data-view="play"><span class="n">3</span><span><strong>Chơi &amp; dịch</strong><small>Cửa sổ dịch nổi</small></span></button></li>
     </ol>
     <button class="step settings-link" data-view="settings"><span class="n">⚙</span><span><strong>Cài đặt</strong><small id="rail-backend">Cách dịch</small></span></button>
@@ -56,6 +56,14 @@
         <div class="progress-row">
           <div class="bar"><i id="tr-bar"></i></div>
           <span id="tr-count" class="count"></span>
+        </div>
+        <div class="patch-row">
+          <p id="patch-mode"></p>
+          <div class="patch-actions">
+            <button class="ghost small" id="tr-patch">Xuất patch (.zip)</button>
+            <button class="ghost small danger" id="tr-remove">Gỡ bản dịch</button>
+          </div>
+          <p id="patch-result" hidden></p>
         </div>
         <div class="toolbar">
           <input type="search" id="tr-search" placeholder="Tìm câu, tên nhân vật…">
@@ -203,10 +211,21 @@
   </form>
 </dialog>
 
+<dialog id="remove-dialog">
+  <form method="dialog" class="browser">
+    <h2>Gỡ bản dịch khỏi game?</h2>
+    <p id="remove-desc"></p>
+    <div class="browser-actions">
+      <button value="cancel" class="ghost">Giữ bản dịch</button>
+      <button value="ok" class="primary">Gỡ bản dịch</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="inject-dialog">
   <form method="dialog" class="browser">
     <h2>Chèn bản dịch vào game</h2>
-    <p>File gốc được sao lưu trước khi sửa. Với Ren'Py, bản dịch nằm trong một file riêng, xoá đi là game về như cũ.</p>
+    <p id="inject-desc"></p>
     <label class="field rpg-only"><span>Ngắt dòng sau bao nhiêu ký tự (RPG Maker)</span><input type="number" id="inject-wrap" min="20" max="120" placeholder="Để trống nếu không ngắt"></label>
     <label class="field renpy-only"><span>Font có dấu tiếng Việt (Ren'Py, không bắt buộc)</span><input id="inject-font" placeholder="C:\Windows\Fonts\arial.ttf"></label>
     <div class="browser-actions">

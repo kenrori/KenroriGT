@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .pipeline import StableFrameDetector, TextDeduper, Worker
 
-CONFIG = Path.home() / ".gametrans" / "overlay.json"
+CONFIG = Path.home() / ".kenrorigt" / "overlay.json"
 
 
 def _dpi_aware() -> None:
@@ -55,7 +55,7 @@ class Overlay:
         self._sct = None
 
         self.root = root = tk.Tk()
-        root.title("gametrans")
+        root.title("KenroriGT")
         root.attributes("-topmost", True)
         root.attributes("-alpha", self.cfg.get("alpha", 0.88))
         root.configure(bg="#111")

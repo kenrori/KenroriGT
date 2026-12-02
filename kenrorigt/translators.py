@@ -27,7 +27,7 @@ CODE_RE = re.compile(
     r"|%[sd]|\{\d+\}|<br\s*/?>)"
 )
 
-CACHE_PATH = Path(os.environ.get("GAMETRANS_HOME", Path.home() / ".gametrans")) / "cache.sqlite"
+CACHE_PATH = Path(os.environ.get("KENRORIGT_HOME", Path.home() / ".kenrorigt")) / "cache.sqlite"
 
 
 def mask(text: str) -> tuple[str, list[str]]:

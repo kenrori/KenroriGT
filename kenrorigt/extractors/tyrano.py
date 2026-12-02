@@ -94,3 +94,25 @@ def inject(proj: Project, backup: bool = True) -> list[Path]:
         path.write_text("\n".join(lines), encoding="utf-8")
         written.append(path)
     return written
+
+
+# TyranoScript nạp kịch bản theo đường dẫn cố định, nên bản dịch phải ghi vào chính file .ks.
+# File gốc luôn được sao lưu (.ks.bak) và `remove` khôi phục lại đúng như cũ.
+MODE = "replace"
+
+
+def _changed(proj: Project) -> list[Path]:
+    root = Path(proj.root)
+    return sorted({root / e.file for e in proj.entries if (root / (e.file + ".bak")).exists()})
+
+
+def remove(proj: Project) -> list[Path]:
+    restored = []
+    for path in _changed(proj):
+        shutil.move(path.with_suffix(path.suffix + ".bak"), path)
+        restored.append(path)
+    return restored
+
+
+def patch_files(proj: Project) -> list[Path]:
+    return _changed(proj)

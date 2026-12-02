@@ -1,4 +1,4 @@
-"""Giao diện web chạy trên máy: `gametrans ui`.
+"""Giao diện web chạy trên máy: `kenrorigt ui`.
 
 Máy chủ chỉ nghe ở 127.0.0.1 và yêu cầu token ngẫu nhiên trong mỗi request API, để trang web
 khác mở trong trình duyệt không thể gọi vào (vì API này đọc/ghi file và chạy overlay).
@@ -23,7 +23,7 @@ from .. import engines, extractors, structure, translators
 from ..project import Project
 
 STATIC = Path(__file__).parent / "static"
-HOME = Path(os.environ.get("GAMETRANS_HOME", Path.home() / ".gametrans"))
+HOME = Path(os.environ.get("KENRORIGT_HOME", Path.home() / ".kenrorigt"))
 PROJECTS = HOME / "projects"
 SETTINGS = HOME / "settings.json"
 
@@ -167,7 +167,11 @@ def project_summary(name: str, proj: Project) -> dict:
     kinds: dict[str, int] = {}
     for e in proj.entries:
         kinds[e.kind] = kinds.get(e.kind, 0) + 1
-    return {"name": name, "engine": proj.engine, "root": proj.root, "done": done, "total": total,
+    try:
+        mode = extractors.mode(proj.engine)
+    except KeyError:
+        mode = ""
+    return {"name": name, "engine": proj.engine, "root": proj.root, "done": done, "total": total, "mode": mode,
             "kinds": kinds, "src": proj.source_lang, "tgt": proj.target_lang}
 
 
@@ -277,7 +281,31 @@ def api_cancel(body: dict) -> dict:
 def api_inject(body: dict) -> dict:
     proj = Project.load(project_path(body["name"]))
     files = extractors.inject(proj, wrap=body.get("wrap") or None, font=body.get("font") or None)
-    return {"files": [str(f) for f in files]}
+    return {"files": [str(f) for f in files], "mode": extractors.mode(proj.engine)}
+
+
+def api_remove(body: dict) -> dict:
+    files = extractors.remove(Project.load(project_path(body["name"])))
+    return {"count": len(files)}
+
+
+def api_patch(body: dict) -> dict:
+    name = body["name"]
+    proj = Project.load(project_path(name))
+    z = extractors.export_patch(proj, HOME / "patches" / f"{name}_{proj.target_lang}_KenroriGT.zip")
+    return {"path": str(z), "folder": str(z.parent)}
+
+
+def api_open_folder(body: dict) -> dict:
+    """Mở thư mục chứa patch trong Explorer/Finder."""
+    folder = Path(body["path"])
+    if not folder.is_dir() or (HOME / "patches").resolve() not in [folder.resolve(), *folder.resolve().parents]:
+        raise ValueError("Chỉ mở được thư mục patch của KenroriGT.")
+    if sys.platform == "win32":
+        os.startfile(folder)  # noqa: S606
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
+    return {"ok": True}
 
 
 def api_delete_project(body: dict) -> dict:
@@ -306,7 +334,7 @@ def api_screen_start(body: dict) -> dict:
     api_screen_stop({})
     s = {**load_settings(), **{k: v for k, v in body.items() if v not in (None, "")}}
     save_settings({k: s[k] for k in DEFAULT_SETTINGS})
-    args = [sys.executable, "-m", "gametrans", "screen", "--mode", s["screen_mode"],
+    args = [sys.executable, "-m", "kenrorigt", "screen", "--mode", s["screen_mode"],
             "--backend", s["backend"], "--from", s["src"], "--to", s["tgt"]]
     if s["screen_mode"] == "ocr":
         args += ["--ocr", s["ocr"]]
@@ -356,7 +384,8 @@ GET = {"/api/browse": api_browse, "/api/projects": api_projects, "/api/entries":
 POST = {"/api/scan": api_scan, "/api/extract": api_extract, "/api/entry": api_save_entry,
         "/api/translate": api_translate, "/api/cancel": api_cancel, "/api/inject": api_inject,
         "/api/settings": api_settings_set, "/api/screen/start": api_screen_start,
-        "/api/screen/stop": api_screen_stop, "/api/project/delete": api_delete_project}
+        "/api/screen/stop": api_screen_stop, "/api/project/delete": api_delete_project,
+        "/api/remove": api_remove, "/api/patch": api_patch, "/api/open-folder": api_open_folder}
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 
@@ -379,7 +408,7 @@ def make_handler(token: str):
 
         def _api(self, table: dict, arg) -> None:
             if self.headers.get("X-Token") != token:
-                return self._json(403, {"error": "Phiên không hợp lệ. Mở lại giao diện bằng lệnh gametrans ui."})
+                return self._json(403, {"error": "Phiên không hợp lệ. Mở lại giao diện bằng lệnh kenrorigt ui."})
             fn = table.get(urlparse(self.path).path)
             if not fn:
                 return self._json(404, {"error": "Không có API này."})
@@ -420,7 +449,7 @@ def serve(port: int = 0, open_window: bool = True) -> None:
     token = secrets.token_urlsafe(16)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(token))
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-    print(f"gametrans đang chạy tại {url}  (Ctrl+C để thoát)")
+    print(f"KenroriGT đang chạy tại {url}  (Ctrl+C để thoát)")
     if not open_window:
         httpd.serve_forever()
         return
@@ -428,7 +457,7 @@ def serve(port: int = 0, open_window: bool = True) -> None:
         import webview  # pywebview: cửa sổ ứng dụng riêng, không cần trình duyệt
 
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        webview.create_window("gametrans", url, width=1240, height=820, min_size=(900, 600))
+        webview.create_window("KenroriGT – Kenrori Game Translation", url, width=1240, height=820, min_size=(900, 600))
         webview.start()
     except ImportError:
         import webbrowser

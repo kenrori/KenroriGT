@@ -1,4 +1,4 @@
-# gametrans — nhận diện engine & dịch game
+# KenroriGT – Kenrori Game Translation
 
 Công cụ dòng lệnh (Python) để:
 
@@ -24,28 +24,28 @@ Không có key thì dùng `--backend google` (miễn phí, không chính thức)
 ## Giao diện đồ hoạ
 
 ```bat
-gametrans ui          :: hoặc chỉ gõ: gametrans
+kenrorigt ui          :: hoặc chỉ gõ: kenrorigt
 ```
 
 Giao diện mở trong cửa sổ riêng nếu đã cài `pip install pywebview` (gói `.[desktop]`), nếu không thì mở trong trình duyệt. Mọi thứ chạy trên máy bạn, không gửi lên đâu ngoài dịch vụ dịch bạn chọn.
 
 - **1. Nhận diện**: gõ tên game hoặc bấm *Chọn thư mục…*, rồi bấm *Kiểm tra*. Bạn sẽ thấy engine, độ tin cậy, cấu trúc thư mục, và nút cho bước tiếp theo.
-- **2. Dịch file**: xem từng câu gốc bên cạnh bản dịch, sửa tay (tự lưu khi rời ô), lọc theo loại hoặc chưa dịch, *Dịch thử 20 câu*, *Dịch phần còn lại*, *Chèn vào game*.
+- **2. Dịch file**: xem từng câu gốc bên cạnh bản dịch, sửa tay (tự lưu khi rời ô), lọc theo loại hoặc chưa dịch, *Dịch thử 20 câu*, *Dịch phần còn lại*, *Chèn vào game*, *Xuất patch (.zip)*, *Gỡ bản dịch*.
 - **3. Chơi & dịch**: chọn hook chữ hoặc đọc màn hình, rồi bấm *Mở cửa sổ dịch*.
 - **Cài đặt**: chọn Claude, Google Dịch hoặc Ollama; ngôn ngữ; API key; văn phong; bảng tên riêng.
 
-Cài đặt và các game đã trích xuất được lưu trong `~/.gametrans/`. API key nhập trong giao diện được lưu dạng chữ thường trong `~/.gametrans/settings.json`; nếu không muốn, hãy đặt biến môi trường `ANTHROPIC_API_KEY` thay vào đó.
+Cài đặt và các game đã trích xuất được lưu trong `~/.kenrorigt/`. API key nhập trong giao diện được lưu dạng chữ thường trong `~/.kenrorigt/settings.json`; nếu không muốn, hãy đặt biến môi trường `ANTHROPIC_API_KEY` thay vào đó.
 
 ## Dùng bằng dòng lệnh
 
 ### 1. Game này làm bằng engine gì?
 
 ```bat
-gametrans scan "Steins;Gate"                 :: theo tên
-gametrans scan "D:\Games\MyVN"               :: theo thư mục: engine + cấu trúc + gợi ý cách dịch
-gametrans tree "D:\Games\MyVN" --depth 3     :: chỉ xem cấu trúc
-gametrans peek "D:\Games\MyVN\data.xp3"      :: xem đầu file, đoán định dạng
-gametrans engines                            :: danh sách engine hỗ trợ
+kenrorigt scan "Steins;Gate"                 :: theo tên
+kenrorigt scan "D:\Games\MyVN"               :: theo thư mục: engine + cấu trúc + gợi ý cách dịch
+kenrorigt tree "D:\Games\MyVN" --depth 3     :: chỉ xem cấu trúc
+kenrorigt peek "D:\Games\MyVN\data.xp3"      :: xem đầu file, đoán định dạng
+kenrorigt engines                            :: danh sách engine hỗ trợ
 ```
 
 Kết quả cho biết engine, bằng chứng, độ tin cậy, **cách dịch phù hợp** (sửa file / plugin / hook / OCR), công cụ nên dùng. Nếu là Visual Novel, công cụ sẽ gợi ý dùng chế độ dịch màn hình.
@@ -53,21 +53,32 @@ Kết quả cho biết engine, bằng chứng, độ tin cậy, **cách dịch p
 ### 2. Dịch file game (Ren'Py, RPG Maker MV/MZ, Tyrano)
 
 ```bat
-gametrans extract "D:\Games\MyGame" -o mygame.json --from ja --to vi
-gametrans translate mygame.json --backend claude --glossary names.json --limit 50   :: thử 50 câu trước
-gametrans translate mygame.json --backend claude                                     :: dịch hết (lưu sau mỗi lô)
-gametrans export mygame.json mygame.csv      :: hiệu đính bằng Excel / Google Sheets
-gametrans import mygame.json mygame.csv
-gametrans inject mygame.json --wrap 50       :: RPG Maker: ngắt dòng 50 ký tự
-gametrans inject mygame.json --font C:\Windows\Fonts\arial.ttf   :: Ren'Py: thay font có dấu tiếng Việt
+kenrorigt extract "D:\Games\MyGame" -o mygame.json --from ja --to vi
+kenrorigt translate mygame.json --backend claude --glossary names.json --limit 50   :: thử 50 câu trước
+kenrorigt translate mygame.json --backend claude                                     :: dịch hết (lưu sau mỗi lô)
+kenrorigt export mygame.json mygame.csv      :: hiệu đính bằng Excel / Google Sheets
+kenrorigt import mygame.json mygame.csv
+kenrorigt inject mygame.json --wrap 50       :: RPG Maker: ngắt dòng 50 ký tự
+kenrorigt patch mygame.json mygame_vi.zip    :: đóng gói bản dịch thành patch để chia sẻ
+kenrorigt inject mygame.json --font C:\Windows\Fonts\arial.ttf   :: Ren'Py: thay font có dấu tiếng Việt
+kenrorigt remove mygame.json                 :: gỡ bản dịch, game về đúng bản gốc
 ```
 
-- **Ren'Py**: không sửa file gốc. Bản dịch nằm trong `game/zz_gametrans_vi.rpy` (một bảng tra gắn vào `config.say_menu_text_filter` và `config.replace_text`); xoá file đó là về bản gốc. Nếu game chỉ có `.rpa`/`.rpyc`, giải nén bằng unrpa, dịch ngược bằng unrpyc trước.
-- **RPG Maker MV/MZ**: các dòng thoại liền nhau được gom thành một câu để dịch có ngữ cảnh, rồi chia lại vào đúng số dòng gốc. File gốc được sao lưu thành `.json.bak` và lần `inject` sau luôn dựa trên bản `.bak`.
-- **Tyrano**: sửa trực tiếp `.ks` (đọc được cả Shift-JIS), sao lưu `.ks.bak`.
+**Bản dịch có đè lên bản gốc không?** Không với Ren'Py và RPG Maker MV/MZ:
+
+| Engine | Cách chèn | File gốc |
+|---|---|---|
+| Ren'Py | Thêm một file riêng `game/zz_kenrorigt_vi.rpy` (bảng tra gắn vào `config.say_menu_text_filter` và `config.replace_text`), và font nếu bạn chọn | Giữ nguyên |
+| RPG Maker MV/MZ | Ghi các file đã dịch vào `data_vi/` cạnh `data/`, thêm plugin `js/plugins/KenroriGT_vi.js` để game đọc bản dịch từ `data_vi/`, và thêm một dòng đăng ký plugin vào `js/plugins.js` | `data/` giữ nguyên |
+| TyranoScript | Ghi vào chính file `.ks` (Tyrano không nạp được kịch bản từ thư mục khác) | Sao lưu thành `.ks.bak` |
+
+Với mọi engine, `kenrorigt remove` (hoặc nút *Gỡ bản dịch* trong giao diện) đưa game về đúng bản gốc. Bản dịch vẫn được giữ trong dự án, nên có thể chèn lại bất cứ lúc nào. `kenrorigt patch` đóng gói chỉ những file của bản dịch thành `.zip`, kèm hướng dẫn cài và gỡ, để chia sẻ cho người khác.
+
+Nếu game Ren'Py chỉ có `.rpa`/`.rpyc`, hãy giải nén bằng unrpa và dịch ngược bằng unrpyc trước. RPG Maker có một nhược điểm nhỏ: muốn chơi bản gốc thì phải tắt plugin, chưa chuyển ngôn ngữ ngay trong game được.
+
 - Mã điều khiển như `\C[2] \N[1] [r] [p] {b} %s` được giữ nguyên.
 - `names.json` là bảng thuật ngữ, ví dụ `{"ハロルド": "Harold", "魔王": "Ma Vương"}`.
-- Có cache tại `~/.gametrans/cache.sqlite`, nên câu đã dịch sẽ không bị dịch (và tính tiền) lại.
+- Có cache tại `~/.kenrorigt/cache.sqlite`, nên câu đã dịch sẽ không bị dịch (và tính tiền) lại.
 
 ### 3. Vừa chơi vừa dịch (Visual Novel)
 
@@ -75,13 +86,13 @@ gametrans inject mygame.json --font C:\Windows\Fonts\arial.ttf   :: Ren'Py: thay
 1. Mở game, mở **Textractor** (hoặc LunaHook), attach vào game, chọn đúng luồng text, bật extension **Copy to Clipboard**.
 2. Chạy:
    ```bat
-   gametrans screen --mode clipboard --backend claude --from ja --to vi
+   kenrorigt screen --mode clipboard --backend claude --from ja --to vi
    ```
 
 **Cách B, OCR (dùng cho mọi game, không cần hook):**
 ```bat
-gametrans screen --mode ocr --ocr winocr --backend claude
-gametrans screen --mode ocr --ocr claude --backend claude     :: Claude tự đọc ảnh rồi dịch luôn
+kenrorigt screen --mode ocr --ocr winocr --backend claude
+kenrorigt screen --mode ocr --ocr claude --backend claude     :: Claude tự đọc ảnh rồi dịch luôn
 ```
 Lần đầu chạy, bạn kéo chuột quanh **khung thoại** của game. Công cụ chỉ OCR khi câu đã chạy chữ xong và khác câu trước, nên không gọi dịch liên tục.
 
@@ -101,7 +112,7 @@ Với engine chưa có bộ trích xuất, hãy dùng chế độ dịch màn h�
 ## Cấu trúc mã
 
 ```
-gametrans/
+kenrorigt/
   engines.py        dấu vân tay engine + hàm detect()
   lookup.py         tra theo tên (VNDB, PCGamingWiki)
   structure.py      cây thư mục, thống kê, peek

@@ -1,4 +1,4 @@
-"""Dòng lệnh gametrans."""
+"""Dòng lệnh KenroriGT (Kenrori Game Translation)."""
 from __future__ import annotations
 
 import argparse
@@ -9,8 +9,8 @@ from . import engines, structure
 
 VN_ADVICE = """\
 → Đây là Visual Novel: có thể vừa chơi vừa dịch bằng overlay:
-    gametrans screen --mode clipboard   (khuyên dùng, kèm Textractor/LunaHook: lấy text thẳng từ game)
-    gametrans screen --mode ocr         (không cần hook: chọn vùng khung thoại, OCR + dịch)"""
+    kenrorigt screen --mode clipboard   (khuyên dùng, kèm Textractor/LunaHook: lấy text thẳng từ game)
+    kenrorigt screen --mode ocr         (không cần hook: chọn vùng khung thoại, OCR + dịch)"""
 
 
 def _print_engine(det: engines.Detection | None, eng: engines.Engine) -> None:
@@ -21,11 +21,11 @@ def _print_engine(det: engines.Detection | None, eng: engines.Engine) -> None:
     if det:
         for ev in det.evidence[:6]:
             print(f"   · {ev}")
-    method = {"file": "trích xuất & sửa file dữ liệu", "plugin": "plugin dịch trong game",
+    method = {"file": "trích xuất lời thoại, dịch rồi chèn lại dạng patch", "plugin": "plugin dịch trong game",
               "hook": "hook text / dịch màn hình", "ocr": "dịch màn hình (OCR)"}[eng.method]
     print(f"Cách dịch phù hợp: {method}")
     if eng.extractor:
-        print(f"   ✓ gametrans hỗ trợ trích xuất trực tiếp:  gametrans extract <thư mục game>")
+        print(f"   ✓ kenrorigt hỗ trợ trích xuất trực tiếp:  kenrorigt extract <thư mục game>")
     if eng.tools:
         print("Công cụ gợi ý: " + "; ".join(eng.tools))
     if eng.notes:
@@ -37,8 +37,8 @@ def _print_engine(det: engines.Detection | None, eng: engines.Engine) -> None:
 def cmd_detect(a) -> int:
     dets = engines.detect(a.path)
     if not dets:
-        print("Không nhận ra engine. Xem cấu trúc bằng: gametrans tree", a.path)
-        print("Bạn vẫn có thể dịch bằng overlay: gametrans screen --mode ocr")
+        print("Không nhận ra engine. Xem cấu trúc bằng: kenrorigt tree", a.path)
+        print("Bạn vẫn có thể dịch bằng overlay: kenrorigt screen --mode ocr")
         return 1
     _print_engine(dets[0], dets[0].engine)
     others = [d for d in dets[1:] if d.score >= 4]
@@ -57,7 +57,7 @@ def cmd_lookup(a) -> int:
         return 2
     if not results:
         print(f"Không tìm thấy '{a.name}' trên VNDB / PCGamingWiki. Hãy thử tên tiếng Anh/Nhật, "
-              "hoặc trỏ thẳng tới thư mục game: gametrans scan <thư mục>")
+              "hoặc trỏ thẳng tới thư mục game: kenrorigt scan <thư mục>")
         return 1
     for r in results:
         print(f"[{r.source}] {r.title}")
@@ -166,9 +166,32 @@ def cmd_inject(a) -> int:
 
     proj = Project.load(a.project)
     files = extractors.inject(proj, wrap=a.wrap, font=a.font)
+    if extractors.mode(proj.engine) == "patch":
+        print("Đã chèn bản dịch dạng patch: file gốc của game không bị thay đổi.")
+    else:
+        print("Đã chèn bản dịch vào file kịch bản; bản gốc được sao lưu thành .bak "
+              "(gỡ bằng: kenrorigt remove).")
     print(f"Đã ghi {len(files)} file:")
     for f in files[:20]:
         print("  ", f)
+    return 0
+
+
+def cmd_remove(a) -> int:
+    from . import extractors
+    from .project import Project
+
+    files = extractors.remove(Project.load(a.project))
+    print(f"Đã gỡ bản dịch, game đã về bản gốc ({len(files)} mục được xoá/khôi phục).")
+    return 0
+
+
+def cmd_patch(a) -> int:
+    from . import extractors
+    from .project import Project
+
+    z = extractors.export_patch(Project.load(a.project), a.zip)
+    print("Đã tạo patch:", z)
     return 0
 
 
@@ -222,7 +245,7 @@ def cmd_ui(a) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="gametrans", description="Công cụ nhận diện engine & dịch game.")
+    p = argparse.ArgumentParser(prog="kenrorigt", description="KenroriGT (Kenrori Game Translation): nhận diện engine & dịch game.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("ui", help="Mở giao diện đồ hoạ")
@@ -283,11 +306,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--redo", action="store_true", help="dịch lại cả mục đã có bản dịch")
     s.set_defaults(fn=cmd_translate)
 
-    s = sub.add_parser("inject", help="Chèn bản dịch vào game (tự sao lưu .bak)")
+    s = sub.add_parser("inject", help="Chèn bản dịch vào game (dạng patch, không đổi file gốc nếu engine cho phép)")
     s.add_argument("project")
     s.add_argument("--wrap", type=int, help="RPG Maker: ngắt dòng ở N ký tự")
     s.add_argument("--font", help="Ren'Py: file .ttf có dấu tiếng Việt để thay font game")
     s.set_defaults(fn=cmd_inject)
+
+    s = sub.add_parser("remove", help="Gỡ bản dịch khỏi game, trả game về bản gốc")
+    s.add_argument("project")
+    s.set_defaults(fn=cmd_remove)
+
+    s = sub.add_parser("patch", help="Đóng gói bản dịch đã chèn thành file .zip để chia sẻ")
+    s.add_argument("project")
+    s.add_argument("zip")
+    s.set_defaults(fn=cmd_patch)
 
     s = sub.add_parser("export", help="Xuất file dự án ra CSV để hiệu đính")
     s.add_argument("project")
@@ -318,6 +350,6 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv if argv is not None else (sys.argv[1:] or ["ui"]))
     try:
         return a.fn(a)
-    except (FileNotFoundError, NotADirectoryError, KeyError) as e:
+    except (FileNotFoundError, NotADirectoryError, KeyError, ValueError) as e:
         print(f"Lỗi: {e}")
         return 1

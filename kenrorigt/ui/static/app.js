@@ -43,7 +43,7 @@ document.addEventListener("click", (e) => {
 
 /* ---------------- 1. nhận diện ---------------- */
 const METHOD = {
-  file: "Dịch thẳng vào file dữ liệu của game",
+  file: "Dịch qua file dữ liệu của game",
   plugin: "Cài plugin dịch chạy bên trong game",
   hook: "Hook chữ hoặc đọc màn hình khi chơi",
   ocr: "Đọc màn hình khi chơi",
@@ -75,8 +75,8 @@ $$("[data-example]").forEach((a) => a.addEventListener("click", (e) => {
 function nextSteps(eng, folder) {
   const items = [];
   if (eng.extractor && folder) {
-    items.push(`<div class="next-item lead"><h3>Dịch thẳng vào game</h3>
-      <p>Lấy toàn bộ lời thoại ra để dịch và sửa từng câu, rồi chèn lại vào game.</p>
+    items.push(`<div class="next-item lead"><h3>Tạo bản dịch cho game</h3>
+      <p>Lấy toàn bộ lời thoại ra để dịch và sửa từng câu, rồi chèn vào game dưới dạng patch, có thể gỡ bất cứ lúc nào.</p>
       <button class="primary" data-extract="${esc(folder)}" data-engine="${esc(eng.id)}">Trích xuất lời thoại</button></div>`);
   }
   if (eng.is_vn || !eng.extractor) {
@@ -93,7 +93,7 @@ function nextSteps(eng, folder) {
 function verdict(eng, extra = "") {
   const tags = [
     eng.is_vn ? `<span class="tag vn">Visual Novel</span>` : "",
-    eng.extractor ? `<span class="tag ok">gametrans trích xuất được</span>` : "",
+    eng.extractor ? `<span class="tag ok">KenroriGT trích xuất được</span>` : "",
     `<span class="tag">${esc(METHOD[eng.method])}</span>`,
   ].join("");
   return `<div class="verdict"><span class="label">Engine</span>
@@ -219,7 +219,7 @@ async function loadProjects() {
   page = 0;
   loadLines();
 }
-$("#project-select").addEventListener("change", (e) => { currentProject = e.target.value; page = 0; loadLines(); });
+$("#project-select").addEventListener("change", (e) => { currentProject = e.target.value; page = 0; $("#patch-result").hidden = true; loadLines(); });
 
 function updateSummary(s) {
   $("#tr-title").textContent = s.name;
@@ -232,9 +232,21 @@ function updateSummary(s) {
   $("#tr-try").disabled = s.done >= s.total || !!jobTimer;
   const opt = $(`#project-select option[value="${CSS.escape(s.name)}"]`);
   if (opt) opt.textContent = `${s.name} (${s.done}/${s.total})`;
+  const patch = s.mode === "patch";
+  $(".patch-row").classList.toggle("replace", !patch);
+  $("#patch-mode").textContent = PATCH_TEXT[s.engine] ? PATCH_TEXT[s.engine](s.tgt) : (patch
+    ? "Bản dịch được chèn dạng patch riêng, file gốc của game giữ nguyên."
+    : "Bản dịch được ghi vào file của game; bản gốc được sao lưu và khôi phục được bằng Gỡ bản dịch.");
   $(".rpg-only").hidden = !s.engine.startsWith("rpgmaker");
   $(".renpy-only").hidden = s.engine !== "renpy";
 }
+const RPG_TEXT = (l) => `Dạng patch: bản dịch nằm trong thư mục data_${l}/ và được bật bằng plugin KenroriGT_${l}. Thư mục data/ gốc giữ nguyên.`;
+const PATCH_TEXT = {
+  renpy: (l) => `Dạng patch: bản dịch nằm trong một file riêng (game/zz_kenrorigt_${l}.rpy). File gốc của game giữ nguyên.`,
+  rpgmaker_mv: RPG_TEXT,
+  rpgmaker_mz: RPG_TEXT,
+  tyrano: () => "TyranoScript không nạp được kịch bản từ thư mục khác, nên bản dịch ghi thẳng vào file .ks. Bản gốc được sao lưu thành .ks.bak; bấm Gỡ bản dịch để khôi phục.",
+};
 const ENGINE_NAMES = { renpy: "Ren'Py", rpgmaker_mv: "RPG Maker MV", rpgmaker_mz: "RPG Maker MZ", tyrano: "TyranoScript" };
 const engineName = (id) => ENGINE_NAMES[id] || id;
 const KIND = { dialogue: "", choice: "Lựa chọn", name: "Tên", ui: "Giao diện", db: "Dữ liệu" };
@@ -310,7 +322,33 @@ $("#tr-run").addEventListener("click", () => startJob({}));
 $("#tr-try").addEventListener("click", () => startJob({ limit: 20 }));
 $("#tr-cancel").addEventListener("click", () => api("/api/cancel", { id: $("#tr-job").dataset.id }));
 
-$("#tr-inject").addEventListener("click", () => $("#inject-dialog").showModal());
+$("#tr-inject").addEventListener("click", () => {
+  $("#inject-desc").textContent = $("#patch-mode").textContent + " Chèn lại bao nhiêu lần cũng được, bản dịch mới sẽ thay bản dịch cũ.";
+  $("#inject-dialog").showModal();
+});
+$("#tr-remove").addEventListener("click", () => {
+  $("#remove-desc").textContent = "Game sẽ trở lại đúng như bản gốc. Bản dịch của bạn vẫn được giữ trong KenroriGT, có thể chèn lại bất cứ lúc nào.";
+  $("#remove-dialog").showModal();
+});
+$("#remove-dialog").addEventListener("close", async () => {
+  if ($("#remove-dialog").returnValue !== "ok") return;
+  try {
+    await api("/api/remove", { name: currentProject });
+    toast("Đã gỡ bản dịch. Game đã về bản gốc.");
+  } catch (err) { toast(err.message, true); }
+});
+$("#tr-patch").addEventListener("click", async () => {
+  const out = $("#patch-result");
+  try {
+    const r = await api("/api/patch", { name: currentProject });
+    out.hidden = false;
+    out.innerHTML = `Đã tạo patch: ${esc(r.path)} <button class="link-btn" data-folder="${esc(r.folder)}">Mở thư mục</button>`;
+  } catch (err) { toast(err.message, true); }
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-folder]");
+  if (b) api("/api/open-folder", { path: b.dataset.folder }).catch((err) => toast(err.message, true));
+});
 $("#inject-dialog").addEventListener("close", async () => {
   if ($("#inject-dialog").returnValue !== "ok") return;
   try {
@@ -319,7 +357,8 @@ $("#inject-dialog").addEventListener("close", async () => {
       wrap: Number($("#inject-wrap").value) || null,
       font: $("#inject-font").value.trim() || null,
     });
-    toast(`Đã chèn bản dịch vào ${r.files.length} file. Mở game để xem.`);
+    toast(r.mode === "patch" ? "Đã chèn bản dịch dạng patch. File gốc giữ nguyên. Mở game để xem."
+      : "Đã chèn bản dịch (bản gốc đã được sao lưu). Mở game để xem.");
   } catch (err) { toast(err.message, true); }
 });
 

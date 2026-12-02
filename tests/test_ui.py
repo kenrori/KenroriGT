@@ -7,8 +7,8 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from gametrans.ui import server
-from test_gametrans import mv_game
+from kenrorigt.ui import server
+from test_kenrorigt import mv_game
 
 
 @pytest.fixture
@@ -76,7 +76,15 @@ def test_full_flow(srv, tmp_path):
 
     code, r = call("/api/inject", {"name": "HeroJourney"})
     assert code == 200 and r["files"]
-    assert "Làng Khởi Đầu" in (game / first["file"]).read_text(encoding="utf-8")
+    patched = game / "www/data_vi" / first["file"].split("/")[-1]
+    assert "Làng Khởi Đầu" in patched.read_text(encoding="utf-8")
+    assert "Làng Khởi Đầu" not in (game / first["file"]).read_text(encoding="utf-8")
+    assert r["mode"] == "patch"
+
+    code, r = call("/api/patch", {"name": "HeroJourney"})
+    assert code == 200 and r["path"].endswith(".zip")
+    code, r = call("/api/remove", {"name": "HeroJourney"})
+    assert code == 200 and not (game / "www/data_vi").exists()
 
     # trích xuất lại giữ bản dịch cũ
     _, p = call("/api/extract", {"path": str(game)})

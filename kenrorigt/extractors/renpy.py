@@ -1,6 +1,6 @@
 """Ren'Py: trích lời thoại/lựa chọn từ .rpy và chèn bản dịch KHÔNG sửa file gốc.
 
-Bản dịch được ghi vào game/zz_gametrans_<lang>.rpy dưới dạng bảng tra
+Bản dịch được ghi vào game/zz_kenrorigt_<lang>.rpy dưới dạng bảng tra
 `config.say_menu_text_filter` (lời thoại + menu) và `config.replace_text`
 (chữ giao diện), nên gỡ ra chỉ cần xoá file đó.
 """
@@ -54,7 +54,7 @@ def _script_files(root: Path) -> list[Path]:
     files = []
     for p in sorted(game.rglob("*.rpy")):
         rel = p.relative_to(game).as_posix()
-        if rel.startswith(("tl/", "renpy/")) or p.name.startswith("zz_gametrans_"):
+        if rel.startswith(("tl/", "renpy/")) or p.name.startswith("zz_kenrorigt_"):
             continue
         files.append(p)
     return files
@@ -110,46 +110,81 @@ def _add(proj: Project, seen: set[str], rel: str, lineno: int, text: str, who: s
     proj.entries.append(Entry(id=f"{rel}:{lineno}", file=rel, text=text, speaker=who, kind=kind, loc=[lineno]))
 
 
+MODE = "patch"
+FONT_MARK = "# font: "
+
+
+def _patch_path(proj: Project) -> Path:
+    root = Path(proj.root)
+    game = root / "game" if (root / "game").is_dir() else root
+    return game / f"zz_kenrorigt_{proj.target_lang}.rpy"
+
+
+def patch_files(proj: Project) -> list[Path]:
+    out = _patch_path(proj)
+    if not out.exists():
+        return []
+    files = [out]
+    for line in out.read_text(encoding="utf-8").splitlines()[:3]:
+        if line.startswith(FONT_MARK) and (out.parent / line[len(FONT_MARK):]).exists():
+            files.append(out.parent / line[len(FONT_MARK):])
+    return files
+
+
+def remove(proj: Project) -> list[Path]:
+    files = patch_files(proj)
+    for f in files:
+        f.unlink()
+    return files
+
+
 def _lit(s: str) -> str:
     # JSON string là literal hợp lệ của Python (Ren'Py bật unicode_literals cả ở bản py2).
     return json.dumps(s, ensure_ascii=False)
 
 
 def inject(proj: Project, font: str | None = None) -> list[Path]:
-    root = Path(proj.root)
-    game = root / "game" if (root / "game").is_dir() else root
-    out = game / f"zz_gametrans_{proj.target_lang}.rpy"
+    out = _patch_path(proj)
+    game = out.parent
+    ours = {p.name for p in patch_files(proj)[1:]}  # font do lần chèn trước của KenroriGT chép vào
+    copied_font = None
+    if font:
+        # Font gốc của nhiều game Nhật/Trung không có dấu tiếng Việt: chép font vào game/.
+        target = game / Path(font).name
+        if target.exists() and target.name not in ours:
+            raise ValueError(f"Game đã có file {target.name}; hãy đổi tên file font rồi thử lại.")
+        target.write_bytes(Path(font).read_bytes())
+        copied_font = target
+    for name in ours - ({copied_font.name} if copied_font else set()):
+        (game / name).unlink(missing_ok=True)  # font cũ không còn dùng
     pairs = [(e.text, e.translation) for e in proj.entries if e.translation and e.translation != e.text]
     lines = [
-        "# Tự sinh bởi gametrans — xoá file này để quay về bản gốc.",
+        "# Tự sinh bởi KenroriGT (Kenrori Game Translation) — xoá file này để quay về bản gốc.",
+        *([FONT_MARK + copied_font.name] if copied_font else []),
         "init 999 python:",
-        "    _gametrans_tl = {",
+        "    _kenrorigt_tl = {",
     ]
     lines += [f"        {_lit(a)}: {_lit(b)}," for a, b in pairs]
     lines += [
         "    }",
-        "    def _gametrans_lookup(s):",
-        "        return _gametrans_tl.get(s, s)",
-        "    _gametrans_prev_filter = config.say_menu_text_filter",
-        "    if _gametrans_prev_filter:",
-        "        config.say_menu_text_filter = lambda s: _gametrans_lookup(_gametrans_prev_filter(s))",
+        "    def _kenrorigt_lookup(s):",
+        "        return _kenrorigt_tl.get(s, s)",
+        "    _kenrorigt_prev_filter = config.say_menu_text_filter",
+        "    if _kenrorigt_prev_filter:",
+        "        config.say_menu_text_filter = lambda s: _kenrorigt_lookup(_kenrorigt_prev_filter(s))",
         "    else:",
-        "        config.say_menu_text_filter = _gametrans_lookup",
+        "        config.say_menu_text_filter = _kenrorigt_lookup",
         "    try:",
-        "        _gametrans_prev_replace = config.replace_text",
-        "        if _gametrans_prev_replace:",
-        "            config.replace_text = lambda s: _gametrans_lookup(_gametrans_prev_replace(s))",
+        "        _kenrorigt_prev_replace = config.replace_text",
+        "        if _kenrorigt_prev_replace:",
+        "            config.replace_text = lambda s: _kenrorigt_lookup(_kenrorigt_prev_replace(s))",
         "        else:",
-        "            config.replace_text = _gametrans_lookup",
+        "            config.replace_text = _kenrorigt_lookup",
         "    except Exception:",
         "        pass",
     ]
-    if font:
-        # Font gốc của nhiều game Nhật/Trung không có dấu tiếng Việt.
-        fname = Path(font).name
-        target = game / fname
-        if Path(font).resolve() != target.resolve():
-            target.write_bytes(Path(font).read_bytes())
+    if copied_font:
+        fname = copied_font.name
         lines += [
             "",
             "init 999 python:",
@@ -161,4 +196,4 @@ def inject(proj: Project, font: str | None = None) -> list[Path]:
             "            pass",
         ]
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return [out]
+    return [out] + ([copied_font] if copied_font else [])

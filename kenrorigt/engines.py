@@ -23,7 +23,7 @@ class Engine:
     is_vn: bool                      # engine chủ yếu dùng cho Visual Novel
     files: dict[str, int]            # glob (đường dẫn tương đối) -> điểm
     exe_markers: dict[bytes, int] = field(default_factory=dict)
-    extractor: str | None = None     # id extractor tích hợp sẵn trong gametrans
+    extractor: str | None = None     # id extractor tích hợp sẵn trong kenrorigt
     method: str = "hook"             # file | plugin | hook | ocr
     tools: list[str] = field(default_factory=list)
     notes: str = ""
@@ -38,7 +38,7 @@ ENGINES: list[Engine] = [
         extractor="renpy", method="file",
         tools=["unrpa (giải nén .rpa)", "unrpyc (dịch ngược .rpyc)",
                "Hệ thống tl/ có sẵn của Ren'Py (renpy.sh . translate vietnamese)"],
-        notes="Nếu chỉ có .rpa/.rpyc: giải nén bằng unrpa, dịch ngược bằng unrpyc rồi chạy `gametrans extract`.",
+        notes="Nếu chỉ có .rpa/.rpyc: giải nén bằng unrpa, dịch ngược bằng unrpyc rồi chạy `kenrorigt extract`.",
     ),
     Engine(
         "rpgmaker_mv", "RPG Maker MV", False,
@@ -93,7 +93,7 @@ ENGINES: list[Engine] = [
         {b"TVP(KIRIKIRI)": 6, b"KIRIKIRI": 4, b"krkr": 2, b"XP3\r\n": 2},
         method="hook",
         tools=["GARbro (mở .xp3)", "KrkrExtract / KrkrzExtract", "Textractor (hook text)"],
-        notes="Phần lớn game krkrZ có mã hoá .xp3. Cách nhanh nhất: Textractor + `gametrans clipboard`.",
+        notes="Phần lớn game krkrZ có mã hoá .xp3. Cách nhanh nhất: Textractor + `kenrorigt screen --mode clipboard`.",
     ),
     Engine(
         "siglus", "SiglusEngine (Key/Visual Arts)", True,
