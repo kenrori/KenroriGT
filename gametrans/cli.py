@@ -1,0 +1,311 @@
+"""Dòng lệnh gametrans."""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import engines, structure
+
+VN_ADVICE = """\
+→ Đây là Visual Novel: có thể vừa chơi vừa dịch bằng overlay:
+    gametrans screen --mode clipboard   (khuyên dùng, kèm Textractor/LunaHook: lấy text thẳng từ game)
+    gametrans screen --mode ocr         (không cần hook: chọn vùng khung thoại, OCR + dịch)"""
+
+
+def _print_engine(det: engines.Detection | None, eng: engines.Engine) -> None:
+    head = f"Engine: {eng.name}"
+    if det:
+        head += f"   (độ tin cậy {det.confidence}, điểm {det.score})"
+    print(head)
+    if det:
+        for ev in det.evidence[:6]:
+            print(f"   · {ev}")
+    method = {"file": "trích xuất & sửa file dữ liệu", "plugin": "plugin dịch trong game",
+              "hook": "hook text / dịch màn hình", "ocr": "dịch màn hình (OCR)"}[eng.method]
+    print(f"Cách dịch phù hợp: {method}")
+    if eng.extractor:
+        print(f"   ✓ gametrans hỗ trợ trích xuất trực tiếp:  gametrans extract <thư mục game>")
+    if eng.tools:
+        print("Công cụ gợi ý: " + "; ".join(eng.tools))
+    if eng.notes:
+        print("Ghi chú: " + eng.notes)
+    if eng.is_vn:
+        print(VN_ADVICE)
+
+
+def cmd_detect(a) -> int:
+    dets = engines.detect(a.path)
+    if not dets:
+        print("Không nhận ra engine. Xem cấu trúc bằng: gametrans tree", a.path)
+        print("Bạn vẫn có thể dịch bằng overlay: gametrans screen --mode ocr")
+        return 1
+    _print_engine(dets[0], dets[0].engine)
+    others = [d for d in dets[1:] if d.score >= 4]
+    if others:
+        print("\nKhả năng khác: " + ", ".join(f"{d.engine.name} ({d.score})" for d in others))
+    return 0
+
+
+def cmd_lookup(a) -> int:
+    from . import lookup
+
+    try:
+        results = lookup.lookup(a.name)
+    except ConnectionError as e:
+        print(e)
+        return 2
+    if not results:
+        print(f"Không tìm thấy '{a.name}' trên VNDB / PCGamingWiki. Hãy thử tên tiếng Anh/Nhật, "
+              "hoặc trỏ thẳng tới thư mục game: gametrans scan <thư mục>")
+        return 1
+    for r in results:
+        print(f"[{r.source}] {r.title}")
+        print(f"   Engine ghi nhận: {', '.join(r.engines) or 'chưa có dữ liệu'}")
+        for k, v in r.extra.items():
+            if v:
+                print(f"   {k}: {v}")
+        eng = r.known_engine
+        if eng:
+            print()
+            _print_engine(None, eng)
+        elif r.is_vn:
+            print(VN_ADVICE)
+        print()
+    return 0
+
+
+def cmd_scan(a) -> int:
+    if Path(a.target).is_dir():
+        rc = cmd_detect(argparse.Namespace(path=a.target))
+        print("\n" + structure.tree(a.target, max_depth=2, max_entries=15))
+        print("\n" + structure.format_stats(structure.stats(a.target), limit=8))
+        return rc
+    return cmd_lookup(argparse.Namespace(name=a.target))
+
+
+def cmd_tree(a) -> int:
+    print(structure.tree(a.path, a.depth, a.max))
+    print()
+    print(structure.format_stats(structure.stats(a.path)))
+    return 0
+
+
+def cmd_peek(a) -> int:
+    print(structure.peek(a.file, a.bytes))
+    return 0
+
+
+def cmd_engines(a) -> int:
+    for e in engines.ENGINES:
+        tag = "VN " if e.is_vn else "   "
+        ext = "✓ extract" if e.extractor else ""
+        print(f"{tag}{e.id:<16} {e.name:<45} {ext}")
+    return 0
+
+
+def cmd_extract(a) -> int:
+    from . import extractors
+
+    eng = a.engine
+    if not eng:
+        dets = engines.detect(a.path)
+        if not dets:
+            print("Không nhận ra engine; chỉ định bằng --engine.")
+            return 1
+        eng = dets[0].engine.id
+    proj = extractors.extract(eng, a.path)
+    proj.source_lang, proj.target_lang = a.src, a.to
+    proj.save(a.out)
+    kinds: dict[str, int] = {}
+    for e in proj.entries:
+        kinds[e.kind] = kinds.get(e.kind, 0) + 1
+    print(f"Engine {proj.engine}: {len(proj.entries)} mục " +
+          "(" + ", ".join(f"{k}: {v}" for k, v in kinds.items()) + f") → {a.out}")
+    return 0
+
+
+def cmd_translate(a) -> int:
+    from . import translators
+    from .project import Project
+
+    proj = Project.load(a.project)
+    src = a.src or proj.source_lang
+    tgt = a.to or proj.target_lang
+    kw = {}
+    if a.backend == "claude":
+        kw = {"model": a.model or "claude-opus-5-5", "effort": a.effort}
+    elif a.backend == "ollama" and a.model:
+        kw = {"model": a.model}
+    tr = translators.make(a.backend, src, tgt, a.glossary, style=a.style, **kw)
+    if a.batch:
+        tr.batch_size = a.batch
+    todo = [e for e in proj.entries if a.redo or not e.translation]
+    if a.kinds:
+        allowed = set(a.kinds.split(","))
+        todo = [e for e in todo if e.kind in allowed]
+    if a.limit:
+        todo = todo[: a.limit]
+    print(f"Dịch {len(todo)} mục bằng {a.backend} ({src} → {tgt})…")
+    step = max(tr.batch_size, 1)
+    for i in range(0, len(todo), step):
+        chunk = todo[i:i + step]
+        res = tr.translate_batch([e.text for e in chunk], [e.speaker for e in chunk])
+        for e, r in zip(chunk, res):
+            e.translation = r
+        proj.save(a.project)  # lưu sau mỗi lô để dừng giữa chừng không mất công
+        done, total = proj.progress()
+        print(f"  {done}/{total}", end="\r", flush=True)
+    print(f"\nXong. Tiến độ: {proj.progress()[0]}/{len(proj.entries)}")
+    return 0
+
+
+def cmd_inject(a) -> int:
+    from . import extractors
+    from .project import Project
+
+    proj = Project.load(a.project)
+    files = extractors.inject(proj, wrap=a.wrap, font=a.font)
+    print(f"Đã ghi {len(files)} file:")
+    for f in files[:20]:
+        print("  ", f)
+    return 0
+
+
+def cmd_export(a) -> int:
+    from .project import Project
+
+    Project.load(a.project).export_csv(a.csv)
+    print("Đã xuất", a.csv)
+    return 0
+
+
+def cmd_import(a) -> int:
+    from .project import Project
+
+    proj = Project.load(a.project)
+    n = proj.import_csv(a.csv)
+    proj.save(a.project)
+    print(f"Đã cập nhật {n} bản dịch.")
+    return 0
+
+
+def cmd_screen(a) -> int:
+    from . import translators
+    from .screen.overlay import Overlay
+    from .screen.pipeline import Worker
+
+    kw = {}
+    if a.backend == "claude":
+        kw = {"model": a.model or "claude-opus-5-5", "effort": a.effort}
+    elif a.backend == "ollama" and a.model:
+        kw = {"model": a.model}
+    tr = translators.make(a.backend, a.src, a.to, a.glossary, **kw)
+    ocr = None
+    if a.mode == "ocr":
+        from .screen.ocr import OCR
+
+        if a.ocr == "claude" and a.backend != "claude":
+            print("--ocr claude cần --backend claude")
+            return 1
+        ocr = OCR(a.ocr, a.src)
+    worker = Worker(tr, ocr, log_path=a.log)
+    Overlay(worker, a.mode, interval_ms=a.interval, show_original=not a.hide_original).run()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="gametrans", description="Công cụ nhận diện engine & dịch game.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("scan", help="Gõ TÊN GAME hoặc đường dẫn THƯ MỤC GAME → engine + cách dịch")
+    s.add_argument("target")
+    s.set_defaults(fn=cmd_scan)
+
+    s = sub.add_parser("detect", help="Nhận diện engine từ thư mục game")
+    s.add_argument("path")
+    s.set_defaults(fn=cmd_detect)
+
+    s = sub.add_parser("lookup", help="Tra engine theo tên game (VNDB, PCGamingWiki)")
+    s.add_argument("name")
+    s.set_defaults(fn=cmd_lookup)
+
+    s = sub.add_parser("tree", help="Xem cấu trúc thư mục + thống kê định dạng")
+    s.add_argument("path")
+    s.add_argument("--depth", type=int, default=3)
+    s.add_argument("--max", type=int, default=30, help="số mục tối đa mỗi thư mục")
+    s.set_defaults(fn=cmd_tree)
+
+    s = sub.add_parser("peek", help="Xem phần đầu một file (hex + đoán định dạng)")
+    s.add_argument("file")
+    s.add_argument("--bytes", type=int, default=256)
+    s.set_defaults(fn=cmd_peek)
+
+    s = sub.add_parser("engines", help="Danh sách engine nhận diện được")
+    s.set_defaults(fn=cmd_engines)
+
+    s = sub.add_parser("extract", help="Trích lời thoại ra file dự án JSON")
+    s.add_argument("path")
+    s.add_argument("-o", "--out", default="project.json")
+    s.add_argument("--engine", help="bỏ qua tự nhận diện (renpy, rpgmaker_mv, rpgmaker_mz, tyrano)")
+    s.add_argument("--from", dest="src", default="ja")
+    s.add_argument("--to", default="vi")
+    s.set_defaults(fn=cmd_extract)
+
+    def add_tr_opts(s, need_src_default=True):
+        s.add_argument("--backend", choices=["claude", "google", "ollama", "echo"], default="claude")
+        s.add_argument("--model", help="model Claude/Ollama (mặc định claude-opus-5-5 / qwen2.5:7b)")
+        s.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"],
+                       help="độ kỹ khi dịch bằng Claude")
+        s.add_argument("--glossary", help='file JSON {"Tên gốc": "Tên dịch"}')
+
+    s = sub.add_parser("translate", help="Dịch file dự án")
+    s.add_argument("project")
+    add_tr_opts(s)
+    s.add_argument("--from", dest="src")
+    s.add_argument("--to")
+    s.add_argument("--style", default="", help="ghi chú văn phong, vd. 'giọng hài hước, xưng tớ-cậu'")
+    s.add_argument("--batch", type=int, help="số câu mỗi lần gọi")
+    s.add_argument("--kinds", help="chỉ dịch loại: dialogue,choice,name,ui,db")
+    s.add_argument("--limit", type=int, help="chỉ dịch N mục đầu (để thử)")
+    s.add_argument("--redo", action="store_true", help="dịch lại cả mục đã có bản dịch")
+    s.set_defaults(fn=cmd_translate)
+
+    s = sub.add_parser("inject", help="Chèn bản dịch vào game (tự sao lưu .bak)")
+    s.add_argument("project")
+    s.add_argument("--wrap", type=int, help="RPG Maker: ngắt dòng ở N ký tự")
+    s.add_argument("--font", help="Ren'Py: file .ttf có dấu tiếng Việt để thay font game")
+    s.set_defaults(fn=cmd_inject)
+
+    s = sub.add_parser("export", help="Xuất file dự án ra CSV để hiệu đính")
+    s.add_argument("project")
+    s.add_argument("csv")
+    s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("import", help="Nhập lại CSV đã hiệu đính")
+    s.add_argument("project")
+    s.add_argument("csv")
+    s.set_defaults(fn=cmd_import)
+
+    s = sub.add_parser("screen", help="Overlay dịch trực tiếp khi chơi (Visual Novel)")
+    s.add_argument("--mode", choices=["clipboard", "ocr"], default="clipboard")
+    s.add_argument("--ocr", choices=["winocr", "manga-ocr", "rapidocr", "tesseract", "claude"], default="winocr")
+    add_tr_opts(s)
+    s.add_argument("--from", dest="src", default="ja")
+    s.add_argument("--to", default="vi")
+    s.add_argument("--interval", type=int, default=250, help="ms giữa các lần kiểm tra")
+    s.add_argument("--hide-original", action="store_true")
+    s.add_argument("--log", help="ghi lịch sử câu đã dịch ra file")
+    s.set_defaults(fn=cmd_screen, effort="low")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    a = build_parser().parse_args(argv)
+    try:
+        return a.fn(a)
+    except (FileNotFoundError, NotADirectoryError, KeyError) as e:
+        print(f"Lỗi: {e}")
+        return 1

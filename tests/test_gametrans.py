@@ -1,0 +1,328 @@
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw
+
+from gametrans import engines, structure, translators
+from gametrans.cli import main
+from gametrans.extractors import renpy, rpgmaker_mv, tyrano
+from gametrans.lookup import LookupResult, match_engine_name
+from gametrans.project import Project
+from gametrans.screen.pipeline import StableFrameDetector, TextDeduper, Worker, wait_result
+
+
+def touch(root: Path, rel: str, content: bytes | str = b"x"):
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(content.encode() if isinstance(content, str) else content)
+    return p
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(translators, "CACHE_PATH", tmp_path / "home" / "cache.sqlite")
+
+
+# ---------------- nhận diện engine ----------------
+@pytest.mark.parametrize("files,expected", [
+    (["renpy/__init__.py", "game/script.rpy", "game/archive.rpa"], "renpy"),
+    (["www/js/rpg_core.js", "www/data/System.json", "nw.dll"], "rpgmaker_mv"),
+    (["js/rmmz_core.js", "data/System.json"], "rpgmaker_mz"),
+    (["Game.rgss3a", "System/RGSS301.dll", "Game.ini"], "rpgmaker_vxace"),
+    (["data.xp3", "patch.xp3"], "kirikiri"),
+    (["Scene.pck", "Gameexe.dat"], "siglus"),
+    (["Game_Data/globalgamemanagers", "UnityPlayer.dll"], "unity"),
+    (["Data.wolf"], "wolf"),
+    (["data/scenario/first.ks", "tyrano/libs.js"], "tyrano"),
+    (["nscript.dat", "arc.nsa"], "nscripter"),
+    (["data.win", "options.ini"], "gamemaker"),
+    (["MyGame/Content/Paks/MyGame-Windows.pak", "Engine/Binaries/ThirdParty/x.dll"], "unreal"),
+])
+def test_detect(tmp_path, files, expected):
+    for f in files:
+        touch(tmp_path, f)
+    assert engines.detect(tmp_path)[0].engine.id == expected
+
+
+def test_detect_by_exe_marker(tmp_path):
+    touch(tmp_path, "game.exe", b"MZ" + b"\0" * 100 + b"TVP(KIRIKIRI) Z core")
+    det = engines.detect(tmp_path)[0]
+    assert det.engine.id == "kirikiri"
+    assert any("exe" in ev for ev in det.evidence)
+
+
+def test_detect_empty(tmp_path):
+    assert engines.detect(tmp_path) == []
+
+
+def test_structure(tmp_path):
+    touch(tmp_path, "data.xp3", b"XP3\r\n \n\x1a\x8b\x67\x01" + b"\0" * 2000)
+    touch(tmp_path, "scenario/a.ks", "hello")
+    out = structure.tree(tmp_path)
+    assert "data.xp3" in out and "scenario/" in out
+    st = structure.stats(tmp_path)
+    assert st["total_files"] == 2 and st["archives"][0][0] == "data.xp3"
+    assert "KiriKiri XP3" in structure.peek(tmp_path / "data.xp3")
+
+
+# ---------------- tra theo tên ----------------
+def test_match_engine_name():
+    assert match_engine_name("KiriKiri").id == "kirikiri"
+    assert match_engine_name("Engine:Unity").id == "unity"
+    assert match_engine_name("RPG Maker VX Ace").id == "rpgmaker_vxace"
+    assert match_engine_name("Ren'Py").id == "renpy"
+    assert match_engine_name("Something Custom") is None
+
+
+def test_lookup_vndb_parsing(monkeypatch):
+    from gametrans import lookup
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"results": [
+                {"title": "Steins;Gate", "engine": "N2System", "platforms": ["win"], "vns": [{"id": "v2002", "title": "Steins;Gate"}]},
+                {"title": "Steins;Gate (EN)", "engine": "KiriKiri", "platforms": ["win"], "vns": [{"id": "v2002", "title": "Steins;Gate"}]},
+                {"title": "Steins;Gate Steam", "engine": "KiriKiri", "platforms": ["win"], "vns": [{"id": "v2002", "title": "Steins;Gate"}]},
+            ]}
+
+    class S:
+        def post(self, *a, **k): return R()
+
+    res = lookup.lookup_vndb("steins gate", S())
+    assert isinstance(res, LookupResult)
+    assert res.engines[0] == "KiriKiri" and res.known_engine.id == "kirikiri" and res.is_vn
+
+
+# ---------------- Ren'Py ----------------
+RPY = '''\
+define e = Character("Eileen")
+label start:
+    scene bg room
+    "This is narration."
+    e happy "Hello, \\"world\\"!"
+    e "Hello, \\"world\\"!"
+    show eileen happy at left
+    play music "audio/theme.ogg"
+    menu:
+        "Go left":
+            jump left
+        "Go right" if flag:
+            jump right
+    $ name = _("Player")
+    return
+screen info():
+    text "Score"
+    add "gui/bg.png"
+'''
+
+
+def test_renpy_extract_inject(tmp_path):
+    touch(tmp_path, "game/script.rpy", RPY)
+    touch(tmp_path, "game/tl/french/script.rpy", 'e "Bonjour"')
+    proj = renpy.extract(tmp_path)
+    texts = {e.text: e for e in proj.entries}
+    assert set(texts) == {"This is narration.", 'Hello, "world"!', "Go left", "Go right", "Player", "Score"}
+    assert texts['Hello, "world"!'].speaker == "e"
+    assert texts["Go left"].kind == "choice"
+    assert texts["Player"].kind == "ui"
+    assert "audio/theme.ogg" not in texts and "gui/bg.png" not in texts
+    for e in proj.entries:
+        e.translation = "VI:" + e.text
+    proj.target_lang = "vi"
+    out = renpy.inject(proj)[0]
+    code = out.read_text(encoding="utf-8")
+    assert out.name == "zz_gametrans_vi.rpy"
+    assert '"Hello, \\"world\\"!": "VI:Hello, \\"world\\"!"' in code
+    assert "config.say_menu_text_filter" in code
+    # Đoạn python trong file sinh ra phải hợp lệ cú pháp.
+    body = code.split("init 999 python:\n", 1)[1]
+    compile("\n".join(l[4:] for l in body.splitlines()), "zz", "exec")
+
+
+# ---------------- RPG Maker MV ----------------
+def mv_game(root: Path):
+    touch(root, "www/js/rpg_core.js", "")
+    touch(root, "www/data/System.json", json.dumps({
+        "gameTitle": "勇者の旅", "elements": ["", "炎"], "skillTypes": ["", "魔法"],
+        "weaponTypes": [""], "armorTypes": [""], "equipTypes": ["", "武器"],
+        "terms": {"basic": ["レベル"], "commands": ["戦う", None], "params": ["最大HP"],
+                  "messages": {"victory": "%1の勝利！"}}}, ensure_ascii=False))
+    touch(root, "www/data/Actors.json", json.dumps([None, {"name": "ハロルド", "nickname": "", "profile": "勇者"}], ensure_ascii=False))
+    touch(root, "www/data/Map001.json", json.dumps({"displayName": "村", "events": [None, {"pages": [{"list": [
+        {"code": 101, "parameters": ["Actor1", 0, 0, 2]},
+        {"code": 401, "parameters": ["こんにちは、\\N[1]さん。"]},
+        {"code": 401, "parameters": ["いい天気ですね。"]},
+        {"code": 102, "parameters": [["はい", "いいえ"], 1]},
+        {"code": 402, "parameters": [0, "はい"]},
+        {"code": 0, "parameters": []},
+    ]}]}]}, ensure_ascii=False))
+
+
+def test_rpgmaker_mv(tmp_path):
+    mv_game(tmp_path)
+    assert engines.detect(tmp_path)[0].engine.id == "rpgmaker_mv"
+    proj = rpgmaker_mv.extract(tmp_path)
+    dlg = [e for e in proj.entries if e.kind == "dialogue"]
+    assert len(dlg) == 1 and dlg[0].text == "こんにちは、\\N[1]さん。\nいい天気ですね。" and len(dlg[0].loc) == 2
+    assert {"はい", "いいえ", "ハロルド", "勇者", "勇者の旅", "%1の勝利！", "村"} <= {e.text for e in proj.entries}
+
+    for e in proj.entries:
+        e.translation = {"こんにちは、\\N[1]さん。\nいい天気ですね。": "Chào \\N[1]. Hôm nay trời thật đẹp nhỉ, đi dạo không?",
+                         "はい": "Có"}.get(e.text, "")
+    rpgmaker_mv.inject(proj, wrap=25)
+    data = json.loads((tmp_path / "www/data/Map001.json").read_text(encoding="utf-8"))
+    lst = data["events"][1]["pages"][0]["list"]
+    assert lst[1]["parameters"][0] == "Chào \\N[1]. Hôm nay trời"
+    assert lst[2]["parameters"][0] == "thật đẹp nhỉ, đi dạo không?"
+    assert lst[3]["parameters"][0] == ["Có", "いいえ"]
+    assert lst[4]["parameters"][1] == "Có"
+    assert (tmp_path / "www/data/Map001.json.bak").exists()
+    # inject lần 2 vẫn dựa trên bản gốc
+    rpgmaker_mv.inject(proj, wrap=25)
+    assert json.loads((tmp_path / "www/data/Map001.json.bak").read_text(encoding="utf-8"))["displayName"] == "村"
+
+
+def test_fit_lines():
+    assert rpgmaker_mv._fit_lines("a\nb\nc", 2, None) == ["a", "b c"]
+    assert rpgmaker_mv._fit_lines("a", 3, None) == ["a", "", ""]
+
+
+# ---------------- Tyrano ----------------
+KS = """*start
+[cm]
+#あかね
+こんにちは！[l][r]
+今日はいい天気だね。[p]
+; comment
+[glink text="学校へ行く" target=*school]
+[iscript]
+var x = "not text";
+[endscript]
+#
+ナレーション。[p]
+"""
+
+
+def test_tyrano(tmp_path):
+    touch(tmp_path, "data/scenario/first.ks", KS.encode("cp932"))
+    proj = tyrano.extract(tmp_path)
+    texts = [(e.text, e.speaker, e.kind) for e in proj.entries]
+    assert ("こんにちは！[l][r]", "あかね", "dialogue") in texts
+    assert ("学校へ行く", "", "choice") in texts
+    assert ("ナレーション。[p]", "", "dialogue") in texts
+    assert not any("not text" in t for t, _, _ in texts)
+    for e in proj.entries:
+        e.translation = "VI " + e.text
+    tyrano.inject(proj)
+    out = (tmp_path / "data/scenario/first.ks").read_text(encoding="utf-8")
+    assert "VI こんにちは！[l][r]" in out and 'text="VI 学校へ行く"' in out and "[iscript]" in out
+
+
+# ---------------- dịch ----------------
+def test_mask_roundtrip():
+    s = "\\C[2]ハロルド\\C[0]は[r]%sを手に入れた{b}！{/b}"
+    m, codes = translators.mask(s)
+    assert "\\C[2]" not in m and len(codes) == 6
+    assert translators.unmask(m, codes) == s
+
+
+def test_cache_and_echo(tmp_path):
+    cache = translators.Cache(tmp_path / "c.sqlite")
+
+    class Counting(translators.Translator):
+        name = "count"
+        calls = 0
+
+        def _translate(self, texts, speakers):
+            Counting.calls += 1
+            return [t.upper() for t in texts]
+
+    tr = Counting("en", "vi", cache=cache)
+    assert tr.translate_batch(["a", "b"]) == ["A", "B"]
+    assert tr.translate_batch(["a", "b", "c"]) == ["A", "B", "C"]
+    assert Counting.calls == 2  # lần 2 chỉ dịch "c"
+
+
+def test_claude_translator_request(monkeypatch):
+    """Kiểm tra request gửi lên Claude và cách đọc phản hồi (không gọi mạng)."""
+    import anthropic
+
+    captured = {}
+
+    class Block:
+        type = "text"
+        text = json.dumps({"translations": ["Xin chào", "Tạm biệt"]})
+
+    class Msg:
+        stop_reason = "end_turn"
+        content = [Block()]
+
+    class Stream:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get_final_message(self): return Msg()
+
+    class FakeMessages:
+        def stream(self, **kw):
+            captured.update(kw)
+            return Stream()
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            self.beta = type("B", (), {"messages": FakeMessages()})()
+
+    monkeypatch.setattr(anthropic, "Anthropic", FakeClient)
+    tr = translators.ClaudeTranslator("ja", "vi", glossary={"ハロルド": "Harold"})
+    assert tr.translate_batch(["こんにちは", "さようなら"], ["e", ""]) == ["Xin chào", "Tạm biệt"]
+    assert captured["model"] == "claude-opus-5-5"
+    assert captured["fallbacks"] == "default"
+    assert captured["output_config"]["format"]["type"] == "json_schema"
+    assert "ハロルド → Harold" in captured["system"][0]["text"]
+    items = json.loads(captured["messages"][0]["content"])["items"]
+    assert items[0] == {"id": 0, "speaker": "e", "text": "こんにちは"}
+
+
+# ---------------- màn hình ----------------
+def frame(text: str) -> Image.Image:
+    img = Image.new("RGB", (400, 80), "black")
+    ImageDraw.Draw(img).text((10, 30), text, fill="white")
+    return img
+
+
+def test_stable_frame_detector():
+    d = StableFrameDetector(settle_frames=2)
+    a, b = frame("Hello there, this is line one"), frame("Another completely different line!!")
+    assert [d.feed(x) for x in (a, a, a, a)] == [False, False, True, False]
+    assert [d.feed(x) for x in (b, b, b)] == [False, False, True]
+
+
+def test_deduper():
+    d = TextDeduper()
+    assert d.accept("abc") and not d.accept("abc") and not d.accept("  ") and d.accept("xyz")
+
+
+def test_worker_text():
+    w = Worker(translators.EchoTranslator("ja", "vi"))
+    w.submit_text("こんにちは")
+    r = wait_result(w)
+    assert r and r.translation == "[vi] こんにちは"
+
+
+# ---------------- CLI end-to-end ----------------
+def test_cli_flow(tmp_path, capsys):
+    mv_game(tmp_path / "g")
+    pj = tmp_path / "p.json"
+    assert main(["scan", str(tmp_path / "g")]) == 0
+    assert "RPG Maker MV" in capsys.readouterr().out
+    assert main(["extract", str(tmp_path / "g"), "-o", str(pj)]) == 0
+    assert main(["translate", str(pj), "--backend", "echo"]) == 0
+    csv = tmp_path / "p.csv"
+    assert main(["export", str(pj), str(csv)]) == 0
+    csv.write_text(csv.read_text(encoding="utf-8-sig").replace("[vi] はい", "Vâng"), encoding="utf-8-sig")
+    assert main(["import", str(pj), str(csv)]) == 0
+    assert main(["inject", str(pj)]) == 0
+    data = json.loads((tmp_path / "g/www/data/Map001.json").read_text(encoding="utf-8"))
+    assert data["events"][1]["pages"][0]["list"][3]["parameters"][0] == ["Vâng", "[vi] いいえ"]
+    assert Project.load(pj).progress()[0] == len(Project.load(pj).entries)

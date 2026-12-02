@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gametrans"
+version = "0.1.0"
+description = "Nhận diện engine game, xem cấu trúc dữ liệu, trích xuất/dịch/chèn text và dịch màn hình cho Visual Novel"
+requires-python = ">=3.10"
+dependencies = ["requests", "pillow"]
+
+[project.optional-dependencies]
+claude = ["anthropic>=2.16"]
+screen = ["mss"]
+winocr = ["winocr"]
+tesseract = ["pytesseract"]
+rapidocr = ["rapidocr-onnxruntime"]
+mangaocr = ["manga-ocr"]
+all = ["anthropic>=2.16", "mss", "pytesseract"]
+
+[project.scripts]
+gametrans = "gametrans.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gametrans*"]
