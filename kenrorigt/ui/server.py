@@ -120,12 +120,12 @@ def api_scan(body: dict) -> dict:
         raise ValueError("Nhập tên game hoặc đường dẫn thư mục game.")
     p = Path(target).expanduser()
     if p.is_dir():
-        dets = engines.detect(p)
+        dets = engines.detect(p, top=5)
         st = structure.stats(p)
         return {
             "kind": "folder", "path": str(p.resolve()), "name": p.resolve().name,
             "detections": [engine_dict(d.engine) | {"score": d.score, "confidence": d.confidence,
-                                                    "evidence": d.evidence} for d in dets],
+                                                    "evidence": d.evidence, "subdir": d.subdir} for d in dets],
             "tree": structure.tree(p, max_depth=2, max_entries=14),
             "stats": {
                 "total_files": st["total_files"], "total_size": structure.human(st["total_size"]),
@@ -173,14 +173,21 @@ def api_browse(q: dict) -> dict:
 
 def api_extract(body: dict) -> dict:
     root = Path(body["path"])
+    if not root.is_dir():
+        raise ValueError(f"Không tìm thấy thư mục {root}.")
     eng = body.get("engine")
-    if not eng:
-        dets = engines.detect(root)
+    if eng:
+        extractors.get(eng)  # báo lỗi rõ nếu engine này chưa trích xuất được
+        d = engines.detect_engine(root, eng)
+    else:
+        dets = [d for d in engines.detect(root, top=10) if d.engine.extractor]
         if not dets:
-            raise ValueError("Không nhận ra engine của thư mục này.")
-        eng = dets[0].engine.id
+            raise ValueError("Không nhận ra engine nào KenroriGT trích xuất được. Hãy tự chọn engine.")
+        d = dets[0]
+        eng = d.engine.id
+    game_root = Path(d.root) if d else root  # game có thể nằm trong thư mục con (vd. data/)
     s = load_settings()
-    proj = extractors.extract(eng, root, src=s["src"], tgt=s["tgt"])
+    proj = extractors.extract(eng, game_root, src=s["src"], tgt=s["tgt"])
     proj.source_lang, proj.target_lang = s["src"], s["tgt"]
     PROJECTS.mkdir(parents=True, exist_ok=True)
     name = slug(root.name)

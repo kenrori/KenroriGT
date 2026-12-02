@@ -27,10 +27,17 @@ DB_FIELDS = {
 
 
 def data_dir(root: Path) -> Path:
+    root = Path(root)
     for cand in (root / "www" / "data", root / "data"):
         if (cand / "System.json").is_file():
             return cand
-    raise FileNotFoundError("Không thấy data/System.json — đây có phải game RPG Maker MV/MZ?")
+    # Game nằm trong thư mục con (vd. data/www/data/System.json): tìm System.json cạnh thư mục js/.
+    for depth in range(1, 5):
+        for sysjson in sorted(root.glob("/".join(["*"] * depth) + "/System.json")):
+            if (sysjson.parent.parent / "js").is_dir():
+                return sysjson.parent
+    raise FileNotFoundError("Không thấy data/System.json — đây có phải game RPG Maker MV/MZ? "
+                            "Nếu thư mục www/ hoặc data/ bị mã hoá/đóng gói (package.nw, Enigma), cần giải nén trước.")
 
 
 def _set(obj, loc, value):

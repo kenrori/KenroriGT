@@ -111,13 +111,20 @@ def cmd_extract(a) -> int:
     from . import extractors
 
     eng = a.engine
-    if not eng:
-        dets = engines.detect(a.path)
+    if eng:
+        extractors.get(eng)
+        d = engines.detect_engine(a.path, eng)
+    else:
+        dets = [d for d in engines.detect(a.path, top=10) if d.engine.extractor]
         if not dets:
-            print("Không nhận ra engine; chỉ định bằng --engine.")
+            print("Không nhận ra engine trích xuất được; chỉ định bằng --engine.")
             return 1
-        eng = dets[0].engine.id
-    proj = extractors.extract(eng, a.path, src=a.src, tgt=a.to)
+        d = dets[0]
+        eng = d.engine.id
+    root = d.root if d else a.path
+    if d and d.subdir:
+        print(f"Game nằm trong thư mục con: {d.subdir}")
+    proj = extractors.extract(eng, root, src=a.src, tgt=a.to)
     proj.source_lang, proj.target_lang = a.src, a.to
     proj.save(a.out)
     kinds: dict[str, int] = {}

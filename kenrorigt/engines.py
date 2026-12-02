@@ -243,6 +243,8 @@ class Detection:
     engine: Engine
     score: int
     evidence: list[str]
+    root: str = ""      # thư mục chứa game thật (có thể là thư mục con của thư mục người dùng chọn)
+    subdir: str = ""    # đường dẫn tương đối của thư mục đó, "" nếu là chính thư mục đã chọn
 
     @property
     def confidence(self) -> str:
@@ -310,13 +312,25 @@ def _find_case_insensitive(root: Path, rel: str) -> Path | None:
     return cur
 
 
-def detect(root: str | os.PathLike, top: int = 3) -> list[Detection]:
-    root = Path(root)
-    if not root.is_dir():
-        raise NotADirectoryError(f"Không phải thư mục: {root}")
-    paths = _index_files(root)
-    blobs = _scan_exes(root, paths)
+MAX_SUBDIR_DEPTH = 3
+ROOT_HINTS = ("package.json", "index.html", "game/", "www/", "js/", "data/")
 
+
+def _candidate_prefixes(paths: list[str]) -> list[str]:
+    """Thư mục con có thể là gốc của game (game nằm trong data/, app/, Game/…). "" là chính thư mục đã chọn."""
+    found: set[str] = set()
+    for p in paths:
+        q = p.rstrip("/")
+        parts = q.split("/")
+        if len(parts) < 2 or len(parts) - 1 > MAX_SUBDIR_DEPTH:
+            continue
+        name = parts[-1] + ("/" if p.endswith("/") else "")
+        if name in ROOT_HINTS or name.endswith(".exe") or name.endswith("_data/"):
+            found.add("/".join(parts[:-1]) + "/")
+    return [""] + sorted(found, key=lambda x: (x.count("/"), x))[:15]
+
+
+def _score(paths: list[str], blobs: dict[str, bytes]) -> list[Detection]:
     results: list[Detection] = []
     for eng in ENGINES:
         score, evidence, hits = 0, [], set()
@@ -338,8 +352,40 @@ def detect(root: str | os.PathLike, top: int = 3) -> list[Detection]:
                     break
         if score > 0:
             results.append(Detection(eng, score, evidence))
-    results.sort(key=lambda d: d.score, reverse=True)
+    return results
+
+
+def detect(root: str | os.PathLike, top: int = 3) -> list[Detection]:
+    """Nhận diện engine. Dò cả thư mục con (tối đa 3 cấp), vì nhiều game để phần chạy thật trong data/, app/…"""
+    root = Path(root)
+    if not root.is_dir():
+        raise NotADirectoryError(f"Không phải thư mục: {root}")
+    paths = _index_files(root)
+    best: dict[str, Detection] = {}
+    for prefix in _candidate_prefixes(paths):
+        if prefix:
+            sub = [p[len(prefix):] for p in paths if p.startswith(prefix) and len(p) > len(prefix)]
+            subroot = _find_case_insensitive(root, prefix.rstrip("/"))
+            if subroot is None or not subroot.is_dir():
+                continue
+        else:
+            sub, subroot = paths, root
+        for d in _score(sub, _scan_exes(subroot, sub)):
+            d.root = str(subroot.resolve())
+            d.subdir = prefix.rstrip("/")
+            if prefix:
+                d.evidence = [e.replace("file: ", f"file: {prefix}", 1).replace("exe: ", f"exe: {prefix}", 1)
+                              for e in d.evidence]
+            old = best.get(d.engine.id)
+            if old is None or d.score > old.score:
+                best[d.engine.id] = d
+    results = sorted(best.values(), key=lambda d: (-d.score, d.subdir.count("/") if d.subdir else -1))
     return results[:top]
+
+
+def detect_engine(root: str | os.PathLike, engine_id: str) -> Detection | None:
+    """Thư mục gốc thật của game cho một engine người dùng tự chọn (None nếu không thấy dấu hiệu)."""
+    return next((d for d in detect(root, top=len(ENGINES)) if d.engine.id == engine_id), None)
 
 
 def resolve_case(root: str | os.PathLike, rel: str) -> Path | None:

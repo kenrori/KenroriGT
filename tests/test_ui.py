@@ -101,3 +101,16 @@ def test_settings_hide_key(srv):
     call, _ = srv
     _, s = call("/api/settings", {"api_key": "sk-ant-secret", "glossary": {"ハロルド": "Harold"}})
     assert "api_key" not in s and s["has_api_key"] and s["glossary"] == {"ハロルド": "Harold"}
+
+
+def test_extract_subdir_and_manual_engine(srv, tmp_path):
+    from test_kenrorigt import mz_in_nwjs_subdir
+
+    call, _ = srv
+    mz_in_nwjs_subdir(tmp_path / "YARISUTE")
+    code, r = call("/api/scan", {"target": str(tmp_path / "YARISUTE")})
+    assert code == 200 and r["detections"][0]["id"] == "rpgmaker_mz" and r["detections"][0]["subdir"] == "data"
+    code, p = call("/api/extract", {"path": str(tmp_path / "YARISUTE"), "engine": "rpgmaker_mz"})
+    assert code == 200 and p["name"] == "YARISUTE" and p["total"] > 0 and p["root"].endswith("data")
+    code, r = call("/api/extract", {"path": str(tmp_path / "YARISUTE"), "engine": "nwjs"})
+    assert code == 400 and "Chưa có bộ trích xuất" in r["error"]

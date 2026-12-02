@@ -400,3 +400,36 @@ def test_cli_flow(tmp_path, capsys):
     assert main(["remove", str(pj)]) == 0
     assert not (tmp_path / "g/www/data_vi").exists()
     assert Project.load(pj).progress()[0] == len(Project.load(pj).entries)
+
+
+def mz_in_nwjs_subdir(root: Path) -> Path:
+    """Như game Steam thật: thư mục ngoài chỉ có launcher, NW.js + RPG Maker MZ nằm trong data/."""
+    touch(root, "Launcher.exe", "MZ")
+    sub = root / "data"
+    for f in ("nw.dll", "package.json", "resources.pak", "locales/ja.pak", "YM.exe"):
+        touch(sub, f, "nwjs")
+    mv_game(sub / "tmp")  # tái dùng dữ liệu mẫu rồi chuyển sang cấu trúc MZ (js/, data/ ngay trong data/)
+    (sub / "tmp/www/js").rename(sub / "js")
+    (sub / "tmp/www/data").rename(sub / "data")
+    (sub / "js/rpg_core.js").rename(sub / "js/rmmz_core.js")
+    return sub
+
+
+def test_detect_game_in_subdir(tmp_path):
+    sub = mz_in_nwjs_subdir(tmp_path / "YARISUTE")
+    top = engines.detect(tmp_path / "YARISUTE")[0]
+    assert top.engine.id == "rpgmaker_mz" and top.subdir == "data" and Path(top.root) == sub.resolve()
+    assert any("data/js/rmmz_core.js" in e for e in top.evidence)
+    # tự chọn engine: vẫn tìm ra thư mục con
+    assert Path(engines.detect_engine(tmp_path / "YARISUTE", "rpgmaker_mz").root) == sub.resolve()
+    # chọn tay ở thư mục ngoài cùng: extractor tự tìm data/
+    assert rpgmaker_mv.data_dir(tmp_path / "YARISUTE") == sub / "data"
+
+
+def test_cli_extract_subdir(tmp_path, capsys):
+    sub = mz_in_nwjs_subdir(tmp_path / "G")
+    out = tmp_path / "p.json"
+    assert main(["extract", str(tmp_path / "G"), "-o", str(out)]) == 0
+    assert "thư mục con: data" in capsys.readouterr().out
+    proj = Project.load(out)
+    assert proj.engine == "rpgmaker_mz" and Path(proj.root).resolve() == sub.resolve() and proj.entries

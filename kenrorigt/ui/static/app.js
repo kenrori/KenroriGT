@@ -60,6 +60,7 @@ $("#scan-form").addEventListener("submit", async (e) => {
   try {
     const r = await api("/api/scan", { target });
     out.innerHTML = r.kind === "folder" ? renderFolder(r) : renderLookup(r);
+    lastScan = r.kind === "folder" ? { path: r.path, name: r.name } : null;
   } catch (err) {
     out.innerHTML = `<div class="error">${esc(err.message)}</div>`;
   } finally {
@@ -71,6 +72,18 @@ $$("[data-example]").forEach((a) => a.addEventListener("click", (e) => {
   $("#scan-input").value = a.dataset.example;
   $("#scan-form").requestSubmit();
 }));
+
+let ENGINE_LIST = [];
+api("/api/engines").then((r) => { ENGINE_LIST = r.engines; }).catch(() => {});
+
+function manualPick(folder, current = "") {
+  const opts = ENGINE_LIST.filter((e) => e.extractor)
+    .map((e) => `<option value="${esc(e.id)}" ${e.id === current ? "selected" : ""}>${esc(e.name)}</option>`).join("");
+  return `<div class="manual-pick">
+    <label for="pick-engine"><b>Nhận diện sai hoặc không nhận ra?</b> Tự chọn engine rồi trích xuất. KenroriGT tự tìm thư mục game bên trong.</label>
+    <div class="pick-row"><select id="pick-engine"><option value="">Chọn engine…</option>${opts}</select>
+    <button class="secondary" data-extract="${esc(folder)}" data-pick="#pick-engine">Trích xuất</button></div></div>`;
+}
 
 function nextSteps(eng, folder) {
   const items = [];
@@ -106,16 +119,23 @@ function renderFolder(r) {
   if (!r.detections.length) {
     return `<div class="result"><div class="error">Không nhận ra engine của <b>${esc(r.name)}</b>. Bạn vẫn có thể vừa chơi vừa dịch bằng cách đọc màn hình.</div>
       <div class="next"><div class="next-item lead"><h3>Vừa chơi vừa dịch</h3><p>Không cần biết engine.</p><button class="primary" data-goto="play">Mở cửa sổ dịch</button></div></div>
+      ${manualPick(r.path)}
       ${structureHtml(r)}</div>`;
   }
-  const [top, ...rest] = r.detections;
+  // Ưu tiên engine KenroriGT trích xuất được nếu điểm gần bằng engine bọc ngoài (NW.js, Electron…).
+  let dets = r.detections;
+  const ext = dets.find((d) => d.extractor);
+  if (ext && !dets[0].extractor && ext.score >= dets[0].score / 2) dets = [ext, ...dets.filter((d) => d !== ext)];
+  const [top, ...rest] = dets;
   const bars = [1, 2, 3].map((i) => `<i class="${i <= CONF[top.confidence] ? "on" : ""}"></i>`).join("");
   const meter = `<div class="meter" title="Độ tin cậy">${bars}<span>Độ tin cậy ${esc(top.confidence)}</span></div>`;
   const others = rest.filter((d) => d.score >= 4);
   return `<div class="result">
     ${verdict(top, meter)}
+    ${top.subdir ? `<p class="note ok">Game nằm trong thư mục con <code>${esc(top.subdir)}</code>. KenroriGT sẽ làm việc với thư mục đó.</p>` : ""}
     ${top.notes ? `<p class="note">${esc(top.notes)}</p>` : ""}
     ${nextSteps(top, r.path)}
+    ${manualPick(r.path, top.extractor ? top.id : "")}
     <details><summary>Vì sao là ${esc(top.name)}?</summary>
       <ul class="evidence">${top.evidence.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>
       ${others.length ? `<p class="others">Cũng có dấu hiệu của: ${others.map((d) => esc(d.name)).join(", ")}</p>` : ""}
@@ -157,10 +177,13 @@ function renderLookup(r) {
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-extract]");
   if (!b) return;
+  const engine = b.dataset.pick ? $(b.dataset.pick).value : b.dataset.engine;
+  if (!engine && b.dataset.pick) { toast("Chọn engine trước.", true); return; }
+  const label = b.textContent;
   b.disabled = true;
   b.textContent = "Đang trích xuất…";
   try {
-    const p = await api("/api/extract", { path: b.dataset.extract, engine: b.dataset.engine });
+    const p = await api("/api/extract", { path: b.dataset.extract, engine });
     toast(`Đã lấy ${p.total} dòng chữ từ ${p.name}.`);
     currentProject = p.name;
     show("translate");
@@ -168,7 +191,7 @@ document.addEventListener("click", async (e) => {
     toast(err.message, true);
   } finally {
     b.disabled = false;
-    b.textContent = "Trích xuất lời thoại";
+    b.textContent = label;
   }
 });
 
@@ -204,6 +227,7 @@ $("#browser").addEventListener("close", () => {
 
 /* ---------------- 2. dịch file ---------------- */
 let currentProject = null;
+let lastScan = null;
 let projects = [];
 let page = 0;
 const PAGE = 60;
@@ -216,6 +240,14 @@ async function loadProjects() {
   $("#tr-body").hidden = projects.length === 0;
   $(".head-actions").hidden = projects.length === 0;
   if (!projects.length) return;
+  // Game vừa kiểm tra đã có dự án thì mở luôn; chưa có thì báo, tránh nhầm với game cũ.
+  const norm = (x) => (x || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const scanned = lastScan && projects.find((p) => norm(p.root) === norm(lastScan.path) || norm(p.root).startsWith(norm(lastScan.path) + "/"));
+  if (scanned) currentProject = scanned.name;
+  const notice = $("#tr-notice");
+  notice.hidden = !lastScan || !!scanned;
+  if (lastScan && !scanned) notice.innerHTML = `Game vừa kiểm tra <b>${esc(lastScan.name)}</b> chưa được trích xuất, nên danh sách dưới đây là game khác.
+    <button class="link-btn" data-goto="scan">Quay lại bước Nhận diện</button>`;
   if (!projects.some((p) => p.name === currentProject)) currentProject = projects[0].name;
   $("#project-select").innerHTML = projects.map((p) => `<option value="${esc(p.name)}" ${p.name === currentProject ? "selected" : ""}>${esc(p.name)} (${p.done}/${p.total})</option>`).join("");
   page = 0;
