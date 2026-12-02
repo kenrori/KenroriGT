@@ -3,7 +3,6 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -33,12 +32,22 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller . anthropic mss pywebview winocr pytesseract
-      - name: Kiểm tra phiên bản khớp với tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Xác định phiên bản
+        id: ver
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           v=$(python -c "import kenrorigt; print(kenrorigt.__version__)")
-          test "v$v" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} khác __version__ $v"; exit 1; }
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          # Phát hành khi: đẩy lên main (hoặc chạy tay) và chưa có Release cho phiên bản này.
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" && "$GITHUB_REF" == "refs/heads/main" ]] \
+             && ! gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Phiên bản v$v"
       - name: Đóng gói KenroriGT.exe
         run: |
           python packaging/make_version.py
@@ -65,9 +74,12 @@ jobs:
           name: KenroriGT-windows
           path: dist/KenroriGT.exe
       - name: Đăng lên Releases
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: KenroriGT ${{ steps.ver.outputs.tag }}
           files: dist/KenroriGT.exe
           body: |
             **Tải `KenroriGT.exe` bên dưới, bấm đúp để mở.** Không cần cài Python.

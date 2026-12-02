@@ -138,7 +138,7 @@ Thêm engine mới: thêm một `Engine(...)` vào `engines.py`. Nếu muốn tr
 
 ## Đóng gói .exe
 
-Mỗi lần đẩy tag `vX.Y.Z` (khớp với `__version__` trong `kenrorigt/__init__.py`), GitHub Actions chạy test, dựng `KenroriGT.exe` trên Windows, tự kiểm tra rồi đăng lên Releases. Muốn tự dựng trên Windows:
+Mỗi lần đẩy lên `main`, GitHub Actions chạy test, dựng `KenroriGT.exe` trên Windows và tự kiểm tra nó (tải file ở mục Artifacts của lần chạy). Muốn ra phiên bản mới thì tăng `__version__` trong `kenrorigt/__init__.py` (và `version` trong `pyproject.toml`) rồi đẩy lên: Actions tự tạo tag `vX.Y.Z` và trang Release kèm `KenroriGT.exe`. Muốn tự dựng trên Windows:
 
 ```bat
 pip install pyinstaller . anthropic mss pywebview winocr pytesseract
