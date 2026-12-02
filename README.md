@@ -10,7 +10,7 @@ Công cụ dòng lệnh (Python) để:
 ## Cài đặt (Windows)
 
 ```bat
-cd gametrans
+cd KenroriGT
 pip install -e .[claude,screen,desktop]
 :: OCR: chọn MỘT trong các gói sau
 pip install winocr            :: dùng OCR có sẵn của Windows (cần cài gói ngôn ngữ Nhật trong Settings)
