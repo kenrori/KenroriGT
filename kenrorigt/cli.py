@@ -244,6 +244,28 @@ def cmd_ui(a) -> int:
     return 0
 
 
+def cmd_selftest(a) -> int:
+    """Kiểm tra các thành phần có trong bản cài (dùng khi đóng gói .exe)."""
+    import importlib
+
+    from .ui import server
+
+    ok = True
+    for mod, required in [("anthropic", True), ("requests", True), ("PIL", True), ("mss", True),
+                          ("tkinter", True), ("webview", False), ("winocr", False), ("pytesseract", False)]:
+        try:
+            importlib.import_module(mod)
+            print(f"  có       {mod}")
+        except Exception as e:  # noqa: BLE001
+            print(f"  {'THIẾU' if required else 'không có'}  {mod}  ({type(e).__name__})")
+            ok = ok and not required
+    index = server.STATIC / "index.html"
+    print(f"  {'có' if index.is_file() else 'THIẾU'}       giao diện ({index})")
+    ok = ok and index.is_file()
+    print("Kết quả:", "OK" if ok else "LỖI")
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kenrorigt", description="KenroriGT (Kenrori Game Translation): nhận diện engine & dịch game.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -252,6 +274,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=0)
     s.add_argument("--no-window", action="store_true", help="chỉ chạy máy chủ, không mở cửa sổ")
     s.set_defaults(fn=cmd_ui)
+
+    s = sub.add_parser("selftest", help="Kiểm tra các thành phần đã cài")
+    s.set_defaults(fn=cmd_selftest)
 
     s = sub.add_parser("scan", help="Gõ TÊN GAME hoặc đường dẫn THƯ MỤC GAME → engine + cách dịch")
     s.add_argument("target")

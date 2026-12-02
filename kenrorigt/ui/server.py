@@ -334,7 +334,9 @@ def api_screen_start(body: dict) -> dict:
     api_screen_stop({})
     s = {**load_settings(), **{k: v for k, v in body.items() if v not in (None, "")}}
     save_settings({k: s[k] for k in DEFAULT_SETTINGS})
-    args = [sys.executable, "-m", "kenrorigt", "screen", "--mode", s["screen_mode"],
+    # Bản .exe (PyInstaller) tự gọi lại chính nó; bản cài bằng pip thì chạy qua python -m.
+    launcher = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "kenrorigt"]
+    args = [*launcher, "screen", "--mode", s["screen_mode"],
             "--backend", s["backend"], "--from", s["src"], "--to", s["tgt"]]
     if s["screen_mode"] == "ocr":
         args += ["--ocr", s["ocr"]]
@@ -349,7 +351,9 @@ def api_screen_start(body: dict) -> dict:
         env["ANTHROPIC_API_KEY"] = s["api_key"]
     log = HOME / "overlay.log"
     HOME.mkdir(parents=True, exist_ok=True)
-    SCREEN["proc"] = subprocess.Popen(args, env=env, stdout=open(log, "w", encoding="utf-8"),
+    log.write_text("", encoding="utf-8")
+    env["KENRORIGT_LOG"] = str(log)  # bản .exe không có console: ghi lỗi của cửa sổ dịch vào đây
+    SCREEN["proc"] = subprocess.Popen(args, env=env, stdout=open(log, "a", encoding="utf-8"),
                                       stderr=subprocess.STDOUT)
     return {"running": True}
 
@@ -387,7 +391,7 @@ POST = {"/api/scan": api_scan, "/api/extract": api_extract, "/api/entry": api_sa
         "/api/screen/stop": api_screen_stop, "/api/project/delete": api_delete_project,
         "/api/remove": api_remove, "/api/patch": api_patch, "/api/open-folder": api_open_folder}
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
 
 def make_handler(token: str):
@@ -450,22 +454,38 @@ def serve(port: int = 0, open_window: bool = True) -> None:
     httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(token))
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"KenroriGT đang chạy tại {url}  (Ctrl+C để thoát)")
-    if not open_window:
-        httpd.serve_forever()
-        return
     try:
-        import webview  # pywebview: cửa sổ ứng dụng riêng, không cần trình duyệt
+        if open_window and _open_app_window(httpd, url):
+            return
+        if open_window:
+            import webbrowser
 
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        webview.create_window("KenroriGT – Kenrori Game Translation", url, width=1240, height=820, min_size=(900, 600))
-        webview.start()
-    except ImportError:
-        import webbrowser
-
-        webbrowser.open(url)
+            webbrowser.open(url)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
             pass
     finally:
         api_screen_stop({})
+
+
+def _open_app_window(httpd, url: str) -> bool:
+    """Mở cửa sổ ứng dụng riêng bằng pywebview. Trả về False nếu không được (dùng trình duyệt thay thế)."""
+    try:
+        import webview  # pywebview; trên Windows dùng WebView2 có sẵn trong Windows 10/11
+    except ImportError:
+        return False
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        webview.create_window("KenroriGT – Kenrori Game Translation", url,
+                              width=1240, height=820, min_size=(900, 600))
+        webview.start()
+        return True
+    except Exception:  # noqa: BLE001 — thiếu WebView2/.NET: quay về trình duyệt
+        traceback.print_exc()
+        import webbrowser
+
+        webbrowser.open(url)
+        # Máy chủ đã chạy ở luồng nền; giữ tiến trình sống cho tới khi người dùng tắt.
+        threading.Event().wait()
+        return True

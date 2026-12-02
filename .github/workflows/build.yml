@@ -1,0 +1,78 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[claude]" pytest
+      - run: python -m pytest -q
+
+  windows-exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cài thư viện
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller . anthropic mss pywebview winocr pytesseract
+      - name: Kiểm tra phiên bản khớp với tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          v=$(python -c "import kenrorigt; print(kenrorigt.__version__)")
+          test "v$v" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} khác __version__ $v"; exit 1; }
+      - name: Đóng gói KenroriGT.exe
+        run: |
+          python packaging/make_version.py
+          pyinstaller packaging/KenroriGT.spec --noconfirm --clean
+      - name: Tự kiểm tra file .exe
+        shell: pwsh
+        run: |
+          $env:KENRORIGT_LOG = "$PWD\selftest.log"
+          $p = Start-Process dist\KenroriGT.exe -ArgumentList selftest -Wait -PassThru
+          Get-Content selftest.log
+          if ($p.ExitCode -ne 0) { throw "selftest thất bại" }
+          $env:KENRORIGT_LOG = "$PWD\ui.log"
+          $ui = Start-Process dist\KenroriGT.exe -ArgumentList "ui","--no-window","--port","8777" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-WebRequest http://127.0.0.1:8777/ -UseBasicParsing; $ok = $r.Content -match "KenroriGT" } catch {}
+          }
+          Stop-Process -Id $ui.Id -Force
+          if (-not $ok) { Get-Content ui.log; throw "giao diện không mở được" }
+          "Giao diện OK, kích thước: {0:N1} MB" -f ((Get-Item dist\KenroriGT.exe).Length / 1MB)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KenroriGT-windows
+          path: dist/KenroriGT.exe
+      - name: Đăng lên Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/KenroriGT.exe
+          body: |
+            **Tải `KenroriGT.exe` bên dưới, bấm đúp để mở.** Không cần cài Python.
+
+            - Windows 10/11 64-bit.
+            - Lần đầu mở, Windows SmartScreen có thể báo "Windows protected your PC" vì file chưa được ký số: bấm **More info → Run anyway**.
+            - Lần mở đầu mất vài giây để giải nén.
+            - Cài đặt, bản dịch và nhật ký nằm trong thư mục `%USERPROFILE%\.kenrorigt`.

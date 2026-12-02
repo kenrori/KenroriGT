@@ -7,7 +7,17 @@ Công cụ dòng lệnh (Python) để:
 3. **Trích xuất → dịch → chèn lại** cho Ren'Py, RPG Maker MV/MZ, TyranoScript.
 4. **Dịch màn hình cho Visual Novel**: một cửa sổ nổi để vừa chơi vừa đọc bản dịch, lấy chữ bằng hook (Textractor/LunaHook, qua clipboard) hoặc bằng OCR.
 
-## Cài đặt (Windows)
+## Tải về (Windows, không cần cài Python)
+
+1. Vào trang [Releases](https://github.com/kenrori/KenroriGT/releases/latest) và tải **`KenroriGT.exe`**.
+2. Bấm đúp để mở. Lần đầu mở mất vài giây.
+3. Nếu Windows SmartScreen báo "Windows protected your PC" (do file chưa được ký số), bấm **More info → Run anyway**.
+
+Bản `.exe` đã có sẵn: dịch bằng Claude, Google hoặc Ollama; cửa sổ dịch nổi; OCR của Windows (`winocr`) và Claude đọc ảnh. Hai OCR nặng là manga-ocr và RapidOCR không có trong bản `.exe`; nếu cần, hãy dùng bản cài bằng Python bên dưới.
+
+Có thể dùng lệnh ngay trong cmd, ví dụ `KenroriGT.exe scan "D:\Games\MyVN"`. Nhật ký lỗi được ghi ở `%USERPROFILE%\.kenrorigt\kenrorigt.log`.
+
+## Cài bằng Python (cho người phát triển)
 
 ```bat
 cd KenroriGT
@@ -125,6 +135,16 @@ tests/              pytest
 ```
 
 Thêm engine mới: thêm một `Engine(...)` vào `engines.py`. Nếu muốn trích xuất được, viết module có `extract(root) -> Project` và `inject(project)` trong `extractors/`, rồi đăng ký vào `extractors/__init__.py`.
+
+## Đóng gói .exe
+
+Mỗi lần đẩy tag `vX.Y.Z` (khớp với `__version__` trong `kenrorigt/__init__.py`), GitHub Actions chạy test, dựng `KenroriGT.exe` trên Windows, tự kiểm tra rồi đăng lên Releases. Muốn tự dựng trên Windows:
+
+```bat
+pip install pyinstaller . anthropic mss pywebview winocr pytesseract
+python packaging/make_version.py
+pyinstaller packaging/KenroriGT.spec --noconfirm --clean
+```
 
 ## Chạy test
 
