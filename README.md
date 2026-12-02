@@ -13,7 +13,7 @@ Công cụ dòng lệnh (Python) để:
 2. Bấm đúp để mở. Lần đầu mở mất vài giây.
 3. Nếu Windows SmartScreen báo "Windows protected your PC" (do file chưa được ký số), bấm **More info → Run anyway**.
 
-Bản `.exe` đã có sẵn: dịch bằng Claude, Google hoặc Ollama; cửa sổ dịch nổi; OCR của Windows (`winocr`) và Claude đọc ảnh. Hai OCR nặng là manga-ocr và RapidOCR không có trong bản `.exe`; nếu cần, hãy dùng bản cài bằng Python bên dưới.
+Bản `.exe` đã có sẵn: dịch bằng mọi dịch vụ trong bảng bên dưới; cửa sổ dịch nổi; OCR của Windows (`winocr`) và AI đọc ảnh. Hai OCR nặng là manga-ocr và RapidOCR không có trong bản `.exe`; nếu cần, hãy dùng bản cài bằng Python bên dưới.
 
 Có thể dùng lệnh ngay trong cmd, ví dụ `KenroriGT.exe scan "D:\Games\MyVN"`. Nhật ký lỗi được ghi ở `%USERPROFILE%\.kenrorigt\kenrorigt.log`.
 
@@ -28,8 +28,38 @@ pip install manga-ocr         :: chính xác nhất cho tiếng Nhật (nặng, 
 pip install rapidocr-onnxruntime
 ```
 
-Nếu dịch bằng Claude: đặt biến môi trường `ANTHROPIC_API_KEY` (hoặc chạy `ant auth login`).
-Không có key thì dùng `--backend google` (miễn phí, không chính thức) hoặc `--backend ollama` (model chạy trên máy).
+## Chọn dịch vụ dịch
+
+KenroriGT dùng được nhiều AI và máy dịch. Chọn trong **Cài đặt** của giao diện, hoặc dùng `--backend` ở dòng lệnh (`kenrorigt providers` để xem danh sách).
+
+| `--backend` | Dịch vụ | Model mặc định | Key (biến môi trường) | AI đọc ảnh |
+|---|---|---|---|---|
+| `claude` | Claude (Anthropic) | `claude-opus-5-5` | `ANTHROPIC_API_KEY` | có |
+| `openai` | ChatGPT (OpenAI) | `gpt-5-mini` | `OPENAI_API_KEY` | có |
+| `gemini` | Gemini (Google) | `gemini-2.5-flash` | `GEMINI_API_KEY` | có |
+| `deepseek` | DeepSeek | `deepseek-chat` | `DEEPSEEK_API_KEY` | |
+| `xai` | Grok (xAI) | `grok-4` | `XAI_API_KEY` | có |
+| `mistral` | Mistral | `mistral-large-latest` | `MISTRAL_API_KEY` | |
+| `qwen` | Qwen (Alibaba DashScope) | `qwen-plus` | `DASHSCOPE_API_KEY` | |
+| `openrouter` | OpenRouter (hàng trăm model) | `openai/gpt-5-mini` | `OPENROUTER_API_KEY` | có |
+| `groq` | Groq | `llama-3.3-70b-versatile` | `GROQ_API_KEY` | |
+| `custom` | Dịch vụ khác có API kiểu OpenAI | (tự nhập) | `CUSTOM_API_KEY` (nếu cần) | |
+| `deepl` | DeepL (máy dịch) | | `DEEPL_AUTH_KEY` | |
+| `google` | Google Dịch (miễn phí, không chính thức) | | không cần | |
+| `ollama` | Ollama (chạy trên máy) | `qwen2.5:7b` | không cần | |
+| `lmstudio` | LM Studio (chạy trên máy) | (model đang mở) | không cần | |
+
+Tên model trong bảng chỉ là gợi ý và có thể đã cũ: trong Cài đặt bấm **Tải danh sách model** để lấy danh sách mới nhất từ dịch vụ, rồi **Lưu và dịch thử một câu** để kiểm tra key và model.
+
+```bat
+kenrorigt models --backend gemini                         :: liệt kê model (cần key)
+kenrorigt translate game.json --backend openai --model gpt-5
+kenrorigt translate game.json --backend ollama --model qwen2.5:14b
+kenrorigt translate game.json --backend custom --base-url https://example.com/v1 --model ten-model
+```
+
+Bản dịch được cache riêng theo dịch vụ + model, nên đổi model sẽ dịch lại từ đầu thay vì lấy bản cũ.
+AI (Claude, GPT, Gemini…) dịch theo lô kèm tên nhân vật và vài câu trước để giữ mạch và xưng hô; máy dịch (DeepL, Google) dịch từng câu, không hiểu ngữ cảnh.
 
 ## Giao diện đồ hoạ
 
@@ -42,9 +72,9 @@ Giao diện mở trong cửa sổ riêng nếu đã cài `pip install pywebview`
 - **1. Nhận diện**: gõ tên game hoặc bấm *Chọn thư mục…*, rồi bấm *Kiểm tra*. Bạn sẽ thấy engine, độ tin cậy, cấu trúc thư mục, và nút cho bước tiếp theo.
 - **2. Dịch file**: xem từng câu gốc bên cạnh bản dịch, sửa tay (tự lưu khi rời ô), lọc theo loại hoặc chưa dịch, *Dịch thử 20 câu*, *Dịch phần còn lại*, *Chèn vào game*, *Xuất patch (.zip)*, *Gỡ bản dịch*.
 - **3. Chơi & dịch**: chọn hook chữ hoặc đọc màn hình, rồi bấm *Mở cửa sổ dịch*.
-- **Cài đặt**: chọn Claude, Google Dịch hoặc Ollama; ngôn ngữ; API key; văn phong; bảng tên riêng.
+- **Cài đặt**: chọn dịch vụ dịch (Claude, ChatGPT, Gemini, DeepSeek, DeepL, Ollama…), key và model riêng cho từng dịch vụ, dịch thử; ngôn ngữ; văn phong; bảng tên riêng.
 
-Cài đặt và các game đã trích xuất được lưu trong `~/.kenrorigt/`. API key nhập trong giao diện được lưu dạng chữ thường trong `~/.kenrorigt/settings.json`; nếu không muốn, hãy đặt biến môi trường `ANTHROPIC_API_KEY` thay vào đó.
+Cài đặt và các game đã trích xuất được lưu trong `~/.kenrorigt/`. API key nhập trong giao diện được lưu dạng chữ thường trong `~/.kenrorigt/settings.json` (chỉ trên máy bạn, không hiện lại trong giao diện); nếu không muốn, hãy đặt biến môi trường của dịch vụ (bảng trên) thay vào đó.
 
 ## Dùng bằng dòng lệnh
 
@@ -102,7 +132,7 @@ Nếu game Ren'Py chỉ có `.rpa`/`.rpyc`, hãy giải nén bằng unrpa và d�
 **Cách B, OCR (dùng cho mọi game, không cần hook):**
 ```bat
 kenrorigt screen --mode ocr --ocr winocr --backend claude
-kenrorigt screen --mode ocr --ocr claude --backend claude     :: Claude tự đọc ảnh rồi dịch luôn
+kenrorigt screen --mode ocr --ocr ai --backend gemini        :: AI tự đọc ảnh rồi dịch luôn (Claude, GPT, Gemini, Grok, OpenRouter)
 ```
 Lần đầu chạy, bạn kéo chuột quanh **khung thoại** của game. Công cụ chỉ OCR khi câu đã chạy chữ xong và khác câu trước, nên không gọi dịch liên tục.
 
@@ -127,7 +157,7 @@ kenrorigt/
   lookup.py         tra theo tên (VNDB, PCGamingWiki)
   structure.py      cây thư mục, thống kê, peek
   project.py        file dự án JSON + xuất/nhập CSV
-  translators.py    Claude / Google / Ollama + cache + glossary + giữ mã điều khiển
+  translators.py    danh sách dịch vụ (Claude, OpenAI, Gemini, DeepL…) + cache + glossary + giữ mã điều khiển
   extractors/       renpy.py, rpgmaker_mv.py, tyrano.py
   screen/           overlay.py (Tk), pipeline.py (phát hiện đổi câu, luồng dịch), ocr.py
   ui/               server.py (API chạy trên máy) + static/ (HTML, CSS, JS)

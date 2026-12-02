@@ -13,11 +13,14 @@ import string
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+import requests
 
 from .. import engines, extractors, structure, translators
 from ..project import Project
@@ -28,10 +31,14 @@ PROJECTS = HOME / "projects"
 SETTINGS = HOME / "settings.json"
 
 DEFAULT_SETTINGS = {
-    "backend": "claude", "model": "", "effort": "medium", "src": "ja", "tgt": "vi",
-    "style": "", "glossary": {}, "api_key": "",
-    "screen_mode": "clipboard", "ocr": "winocr",
+    "backend": "claude", "effort": "medium", "src": "ja", "tgt": "vi",
+    "style": "", "glossary": {}, "screen_mode": "clipboard", "ocr": "winocr",
+    "models": {},      # dịch vụ -> model đã chọn
+    "base_urls": {},   # dịch vụ -> địa chỉ API (Ollama, LM Studio, dịch vụ khác)
+    "api_keys": {},    # dịch vụ -> API key (chỉ lưu trên máy, không bao giờ gửi ra giao diện)
 }
+SECRET = "api_keys"
+TEST_TEXT = "おはようございます。今日もいい天気ですね。"
 JOBS: dict[str, dict] = {}
 SCREEN: dict[str, subprocess.Popen | None] = {"proc": None}
 LOCK = threading.Lock()
@@ -40,20 +47,44 @@ LOCK = threading.Lock()
 # ---------------- tiện ích ----------------
 def load_settings() -> dict:
     try:
-        return {**DEFAULT_SETTINGS, **json.loads(SETTINGS.read_text(encoding="utf-8"))}
+        raw = json.loads(SETTINGS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return dict(DEFAULT_SETTINGS)
+        raw = {}
+    out = {**DEFAULT_SETTINGS, **{k: v for k, v in raw.items() if k in DEFAULT_SETTINGS}}
+    for k in ("models", "base_urls", "api_keys"):
+        out[k] = dict(out.get(k) or {})
+    # Bản 0.1 chỉ có Claude: chuyển "model"/"api_key" cũ sang mục của Claude.
+    if raw.get("model") and "claude" not in out["models"] and raw.get("backend", "claude") == "claude":
+        out["models"]["claude"] = raw["model"]
+    if raw.get("api_key") and "claude" not in out["api_keys"]:
+        out["api_keys"]["claude"] = raw["api_key"]
+    if out["backend"] not in translators.PROVIDERS:
+        out["backend"] = translators.ALIASES.get(out["backend"], "claude")
+    return out
 
 
 def save_settings(s: dict) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
+    SETTINGS.write_text(json.dumps({k: s[k] for k in DEFAULT_SETTINGS if k in s}, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
+
+
+def key_status(s: dict, pid: str) -> str:
+    """'saved' (đã lưu trong app), 'env' (lấy từ biến môi trường), 'none' (chưa có), 'free' (không cần key)."""
+    p = translators.PROVIDERS[pid]
+    if s["api_keys"].get(pid):
+        return "saved"
+    if translators.env_key(p):
+        return "env"
+    return "none" if p.needs_key else "free"
 
 
 def public_settings(s: dict) -> dict:
-    out = {k: v for k, v in s.items() if k != "api_key"}
-    out["has_api_key"] = bool(s.get("api_key") or os.environ.get("ANTHROPIC_API_KEY"))
-    out["api_key_from_env"] = bool(os.environ.get("ANTHROPIC_API_KEY"))
+    out = {k: v for k, v in s.items() if k != SECRET}
+    out["keys"] = {pid: key_status(s, pid) for pid in translators.PROVIDERS}
+    cur = s["backend"]
+    out["model"] = s["models"].get(cur) or translators.PROVIDERS[cur].default_model
+    out["has_api_key"] = out["keys"][cur] != "none"
     return out
 
 
@@ -68,17 +99,16 @@ def project_path(name: str) -> Path:
     return PROJECTS / f"{name}.json"
 
 
-def make_translator(s: dict) -> translators.Translator:
-    if s.get("api_key") and not os.environ.get("ANTHROPIC_API_KEY"):
-        os.environ["ANTHROPIC_API_KEY"] = s["api_key"]
-    kw = {}
-    if s["backend"] == "claude":
-        kw = {"model": s.get("model") or "claude-opus-5-5", "effort": s.get("effort") or "medium"}
-    elif s["backend"] == "ollama" and s.get("model"):
-        kw = {"model": s["model"]}
-    tr = translators.make(s["backend"], s["src"], s["tgt"], style=s.get("style", ""), **kw)
-    tr.glossary = dict(s.get("glossary") or {})
-    return tr
+def translator_opts(s: dict, pid: str | None = None) -> dict:
+    pid = pid or s["backend"]
+    return dict(model=s["models"].get(pid, ""), api_key=s["api_keys"].get(pid, ""),
+                base_url=s["base_urls"].get(pid, ""), effort=s.get("effort") or "medium")
+
+
+def make_translator(s: dict, pid: str | None = None, use_cache: bool = True) -> translators.Translator:
+    pid = pid or s["backend"]
+    return translators.make(pid, s["src"], s["tgt"], use_cache=use_cache, style=s.get("style", ""),
+                            glossary=dict(s.get("glossary") or {}), **translator_opts(s, pid))
 
 
 # ---------------- các thao tác ----------------
@@ -319,36 +349,98 @@ def api_settings_get(_q) -> dict:
 
 def api_settings_set(body: dict) -> dict:
     s = load_settings()
-    for k in DEFAULT_SETTINGS:
-        if k in body and k != "api_key":
+    for k in ("backend", "effort", "src", "tgt", "style", "glossary", "screen_mode", "ocr"):
+        if k in body:
             s[k] = body[k]
+    s["backend"] = translators.get_provider(s["backend"]).id
+    pid = s["backend"]
+    # model / địa chỉ / key gửi lên áp dụng cho dịch vụ đang chọn (hoặc "provider" nếu có).
+    target = translators.get_provider(body.get("provider") or pid).id
+    if "model" in body:
+        s["models"][target] = str(body["model"]).strip()
+    if "base_url" in body:
+        s["base_urls"][target] = str(body["base_url"]).strip()
     if body.get("api_key"):
-        s["api_key"] = body["api_key"].strip()
+        s["api_keys"][target] = str(body["api_key"]).strip()
     if body.get("clear_api_key"):
-        s["api_key"] = ""
+        s["api_keys"].pop(target, None)
     save_settings(s)
     return public_settings(s)
 
 
+def api_providers(_q) -> dict:
+    groups = [("ai", "AI hiểu ngữ cảnh"), ("mt", "Máy dịch"), ("local", "Chạy trên máy")]
+    rows = [{"id": p.id, "name": p.name, "group": p.group, "blurb": p.blurb, "default_model": p.default_model,
+             "base_url": p.base_url, "key_url": p.key_url, "key_env": list(p.key_env), "needs_key": p.needs_key,
+             "vision": p.vision, "custom_url": p.custom_url, "has_models": p.kind in ("claude", "openai", "gemini"),
+             "examples": list(p.examples)} for p in translators.PROVIDERS.values()]
+    return {"groups": [{"id": g, "name": n} for g, n in groups], "providers": rows}
+
+
+def api_models(body: dict) -> dict:
+    s = load_settings()
+    pid = translators.get_provider(body.get("provider") or s["backend"]).id
+    if body.get("base_url") is not None:
+        s["base_urls"][pid] = body["base_url"]
+    tr = make_translator(s, pid, use_cache=False)
+    if not hasattr(tr, "list_models"):
+        return {"models": []}
+    try:
+        return {"models": tr.list_models()}
+    except requests.RequestException as e:
+        raise ConnectionError(f"Không kết nối được tới {translators.PROVIDERS[pid].name}: {e}") from e
+
+
+def api_test(body: dict) -> dict:
+    """Dịch thử một câu để kiểm tra key/model, không dùng cache."""
+    s = load_settings()
+    pid = translators.get_provider(body.get("provider") or s["backend"]).id
+    tr = make_translator(s, pid, use_cache=False)
+    text = body.get("text") or TEST_TEXT
+    t0 = time.time()
+    try:
+        out = tr.translate(text)
+    except requests.RequestException as e:
+        raise ConnectionError(f"Không kết nối được tới {translators.PROVIDERS[pid].name}: {e}") from e
+    except translators.TranslateError:
+        raise
+    except Exception as e:  # noqa: BLE001  (lỗi từ SDK của Anthropic: key sai, hết hạn mức…)
+        raise translators.TranslateError(f"{translators.PROVIDERS[pid].name}: {type(e).__name__}: {e}") from e
+    return {"text": text, "translation": out, "seconds": round(time.time() - t0, 1),
+            "model": getattr(tr, "model", "")}
+
+
 def api_screen_start(body: dict) -> dict:
     api_screen_stop({})
-    s = {**load_settings(), **{k: v for k, v in body.items() if v not in (None, "")}}
-    save_settings({k: s[k] for k in DEFAULT_SETTINGS})
+    s = load_settings()
+    for k in ("screen_mode", "ocr", "src", "tgt"):
+        if body.get(k):
+            s[k] = body[k]
+    save_settings(s)
+    pid = s["backend"]
+    if s["screen_mode"] == "ocr" and s["ocr"] in ("ai", "claude") and not translators.PROVIDERS[pid].vision:
+        raise ValueError(f"{translators.PROVIDERS[pid].name} không đọc được ảnh. Chọn OCR khác hoặc đổi sang "
+                         "dịch vụ AI có đọc ảnh (Claude, ChatGPT, Gemini, Grok, OpenRouter).")
     # Bản .exe (PyInstaller) tự gọi lại chính nó; bản cài bằng pip thì chạy qua python -m.
     launcher = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "kenrorigt"]
-    args = [*launcher, "screen", "--mode", s["screen_mode"],
-            "--backend", s["backend"], "--from", s["src"], "--to", s["tgt"]]
+    args = [*launcher, "screen", "--mode", s["screen_mode"], "--backend", pid, "--from", s["src"], "--to", s["tgt"],
+            "--effort", "low"]
     if s["screen_mode"] == "ocr":
         args += ["--ocr", s["ocr"]]
-    if s.get("model"):
-        args += ["--model", s["model"]]
+    opts = translator_opts(s, pid)
+    if opts["model"]:
+        args += ["--model", opts["model"]]
+    if opts["base_url"]:
+        args += ["--base-url", opts["base_url"]]
     if s.get("glossary"):
         gpath = HOME / "glossary.json"
         gpath.write_text(json.dumps(s["glossary"], ensure_ascii=False), encoding="utf-8")
         args += ["--glossary", str(gpath)]
     env = dict(os.environ)
-    if s.get("api_key") and not env.get("ANTHROPIC_API_KEY"):
-        env["ANTHROPIC_API_KEY"] = s["api_key"]
+    # Key truyền qua biến môi trường của tiến trình con, không bao giờ nằm trên dòng lệnh.
+    p = translators.PROVIDERS[pid]
+    if opts["api_key"] and p.key_env:
+        env[p.key_env[0]] = opts["api_key"]
     log = HOME / "overlay.log"
     HOME.mkdir(parents=True, exist_ok=True)
     log.write_text("", encoding="utf-8")
@@ -384,12 +476,13 @@ def api_engines(_q) -> dict:
 
 GET = {"/api/browse": api_browse, "/api/projects": api_projects, "/api/entries": api_entries,
        "/api/job": api_job, "/api/settings": api_settings_get, "/api/screen": api_screen_status,
-       "/api/engines": api_engines}
+       "/api/engines": api_engines, "/api/providers": api_providers}
 POST = {"/api/scan": api_scan, "/api/extract": api_extract, "/api/entry": api_save_entry,
         "/api/translate": api_translate, "/api/cancel": api_cancel, "/api/inject": api_inject,
         "/api/settings": api_settings_set, "/api/screen/start": api_screen_start,
         "/api/screen/stop": api_screen_stop, "/api/project/delete": api_delete_project,
-        "/api/remove": api_remove, "/api/patch": api_patch, "/api/open-folder": api_open_folder}
+        "/api/remove": api_remove, "/api/patch": api_patch, "/api/open-folder": api_open_folder,
+        "/api/models": api_models, "/api/test": api_test}
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
@@ -418,7 +511,8 @@ def make_handler(token: str):
                 return self._json(404, {"error": "Không có API này."})
             try:
                 self._json(200, fn(arg()))
-            except (ValueError, KeyError, FileNotFoundError, NotADirectoryError, ConnectionError) as e:
+            except (ValueError, KeyError, FileNotFoundError, NotADirectoryError, ConnectionError,
+                    translators.TranslateError, ImportError) as e:
                 msg = str(e) if not isinstance(e, KeyError) else f"Thiếu hoặc sai: {e}"
                 self._json(400, {"error": msg})
             except Exception as e:  # noqa: BLE001

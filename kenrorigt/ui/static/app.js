@@ -386,8 +386,8 @@ async function refreshScreen() {
 }
 $("#play-start").addEventListener("click", async () => {
   const mode = $('input[name="screen_mode"]:checked').value;
-  if (mode === "ocr" && $("#play-ocr").value === "claude" && settings.backend !== "claude") {
-    toast("“Claude đọc ảnh” cần chọn Claude trong Cài đặt.", true);
+  if (mode === "ocr" && $("#play-ocr").value === "ai" && !PROVIDERS[settings.backend]?.vision) {
+    toast(`${PROVIDERS[settings.backend]?.name || settings.backend} không đọc được ảnh. Chọn công cụ đọc chữ khác hoặc đổi sang Claude, ChatGPT, Gemini, Grok trong Cài đặt.`, true);
     return;
   }
   try {
@@ -400,7 +400,8 @@ $("#play-stop").addEventListener("click", async () => { await api("/api/screen/s
 
 /* ---------------- cài đặt ---------------- */
 let settings = {};
-const BACKEND_NAMES = { claude: "Đang dùng Claude", google: "Đang dùng Google Dịch", ollama: "Đang dùng Ollama" };
+let PROVIDERS = {};
+const KEY_TAG = { saved: ["Đã có key", "ok"], env: ["Key từ biến môi trường", "ok"], none: ["Chưa có key", "warn"], free: ["Không cần key", "ok"] };
 
 function glossaryRow(k = "", v = "") {
   const tr = document.createElement("tr");
@@ -411,52 +412,154 @@ function glossaryRow(k = "", v = "") {
 }
 $("#glossary-add").addEventListener("click", () => { glossaryRow(); $("#glossary-rows tr:last-child input").focus(); });
 
-function syncBackend() {
-  const b = $('#settings-form input[name="backend"]:checked')?.value;
-  $(".claude-only").hidden = b !== "claude";
-  $(".model-field").hidden = b === "google";
-  $("#model-input").placeholder = b === "ollama" ? "qwen2.5:7b" : "claude-opus-5-5";
+async function loadProviders() {
+  const data = await api("/api/providers");
+  PROVIDERS = Object.fromEntries(data.providers.map((p) => [p.id, p]));
+  const box = $("#providers");
+  $$(".pgroup", box).forEach((g) => g.remove());
+  for (const g of data.groups) {
+    const list = data.providers.filter((p) => p.group === g.id);
+    const div = document.createElement("div");
+    div.className = "pgroup";
+    div.innerHTML = `<h3>${esc(g.name)}</h3><div class="pgrid">${list.map((p) => `
+      <label class="tile"><input type="radio" name="backend" value="${p.id}"><span class="tile-body">
+        <strong>${esc(p.name)}<i class="dot" data-dot="${p.id}" title="Đã có key" hidden></i></strong><span>${esc(p.blurb)}</span></span></label>`).join("")}</div>`;
+    box.append(div);
+  }
+  $$('input[name="backend"]', box).forEach((r) => r.addEventListener("change", syncBackend));
 }
-$$('#settings-form input[name="backend"]').forEach((r) => r.addEventListener("change", syncBackend));
+
+function currentBackend() { return $('#settings-form input[name="backend"]:checked')?.value || "claude"; }
+
+function syncBackend() {
+  const f = $("#settings-form");
+  const id = currentBackend();
+  const p = PROVIDERS[id];
+  if (!p) return;
+  $("#pp-name").textContent = p.name;
+  $("#pp-blurb").textContent = p.blurb;
+  const st = (settings.keys || {})[id] || (p.needs_key ? "none" : "free");
+  const [label, cls] = KEY_TAG[st];
+  $("#pp-key-tag").textContent = label;
+  $("#pp-key-tag").className = `tag ${cls}`;
+  // Dịch vụ không bắt buộc key (Ollama, Google…) chỉ hiện ô key nếu có thể nhận key tuỳ chọn.
+  $("#pp-key-field").hidden = !p.needs_key && !p.key_env.length;
+  f.elements.api_key.value = "";
+  f.elements.api_key.placeholder = st === "saved" ? "•••••••• (đã lưu, nhập key mới để thay)" : "Dán key vào đây";
+  $("#key-state").textContent = st === "env" ? `Đang dùng key từ ${p.key_env.join(" / ")}.`
+    : st === "saved" ? "Key chỉ lưu trên máy này." : p.needs_key ? "Chưa có key." : "Không bắt buộc.";
+  $("#pp-key-link").hidden = !p.key_url;
+  if (p.key_url) $("#pp-key-link").href = p.key_url;
+  $("#pp-key-clear").hidden = st !== "saved";
+  $("#pp-url-field").hidden = !p.custom_url;
+  f.elements.base_url.value = (settings.base_urls || {})[id] || "";
+  f.elements.base_url.placeholder = p.base_url || "https://…/v1";
+  $("#pp-model-row").hidden = !p.has_models;
+  f.elements.model.value = (settings.models || {})[id] || "";
+  f.elements.model.placeholder = p.default_model || "nhập tên model";
+  $("#model-list").innerHTML = p.examples.map((m) => `<option value="${esc(m)}">`).join("");
+  $(".claude-only").hidden = id !== "claude";
+  $("#pp-test-out").hidden = true;
+}
+
+function paintReady() {
+  for (const id in PROVIDERS) {
+    const dot = $(`[data-dot="${id}"]`);
+    if (dot) dot.hidden = !PROVIDERS[id].needs_key || !["saved", "env"].includes((settings.keys || {})[id]);
+  }
+}
 
 async function loadSettings() {
+  if (!Object.keys(PROVIDERS).length) await loadProviders();
   settings = await api("/api/settings");
   const f = $("#settings-form");
   const radio = $(`input[name="backend"][value="${settings.backend}"]`, f);
   if (radio) radio.checked = true;
-  for (const k of ["src", "tgt", "effort", "model", "style"]) f.elements[k].value = settings[k] || "";
-  f.elements.api_key.value = "";
-  $("#key-state").textContent = settings.api_key_from_env ? "Đang dùng key từ biến môi trường ANTHROPIC_API_KEY."
-    : settings.has_api_key ? "Đã lưu key. Nhập key mới để thay." : "Chưa có key. Lấy key tại console.anthropic.com.";
+  for (const k of ["src", "tgt", "effort", "style"]) f.elements[k].value = settings[k] || "";
   $("#glossary-rows").innerHTML = "";
   Object.entries(settings.glossary || {}).forEach(([k, v]) => glossaryRow(k, v));
   if (!Object.keys(settings.glossary || {}).length) glossaryRow();
   $(`input[name="screen_mode"][value="${settings.screen_mode || "clipboard"}"]`).checked = true;
-  $("#play-ocr").value = settings.ocr || "winocr";
-  $("#rail-backend").textContent = BACKEND_NAMES[settings.backend] || "Cách dịch";
+  $("#play-ocr").value = settings.ocr === "claude" ? "ai" : settings.ocr || "winocr";
+  const p = PROVIDERS[settings.backend];
+  $("#rail-backend").textContent = p ? `Đang dùng ${p.name}` : "Cách dịch";
+  $("#ocr-ai").disabled = !p?.vision;
   syncBackend();
+  paintReady();
   syncPlayMode();
 }
 
-$("#settings-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = e.target;
+function settingsBody() {
+  const f = $("#settings-form");
   const glossary = {};
   $$("#glossary-rows tr").forEach((tr) => {
     const k = $(".g-k", tr).value.trim();
     if (k) glossary[k] = $(".g-v", tr).value.trim();
   });
+  const id = currentBackend();
   const body = {
-    backend: $('input[name="backend"]:checked', f).value,
+    backend: id, provider: id,
     src: f.elements.src.value, tgt: f.elements.tgt.value, effort: f.elements.effort.value,
-    model: f.elements.model.value.trim(), style: f.elements.style.value.trim(), glossary,
+    style: f.elements.style.value.trim(), glossary,
   };
+  if (PROVIDERS[id].has_models) body.model = f.elements.model.value.trim();
+  if (PROVIDERS[id].custom_url) body.base_url = f.elements.base_url.value.trim();
   if (f.elements.api_key.value.trim()) body.api_key = f.elements.api_key.value.trim();
+  return body;
+}
+
+async function saveSettings() {
+  await api("/api/settings", settingsBody());
+  await loadSettings();
+}
+
+$("#settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
   try {
-    await api("/api/settings", body);
-    await loadSettings();
+    await saveSettings();
     toast("Đã lưu cài đặt.");
   } catch (err) { toast(err.message, true); }
+});
+
+$("#pp-key-clear").addEventListener("click", async () => {
+  try {
+    await api("/api/settings", { provider: currentBackend(), clear_api_key: true });
+    await loadSettings();
+    toast("Đã xoá key.");
+  } catch (err) { toast(err.message, true); }
+});
+
+$("#pp-load-models").addEventListener("click", async (e) => {
+  const btn = e.target;
+  btn.textContent = "Đang tải…";
+  try {
+    await saveSettings();
+    const r = await api("/api/models", { provider: currentBackend() });
+    $("#model-list").innerHTML = r.models.map((m) => `<option value="${esc(m)}">`).join("");
+    toast(r.models.length ? `Có ${r.models.length} model. Bấm vào ô Model để chọn.` : "Không tìm thấy model nào.");
+    $("#model-input").focus();
+  } catch (err) { toast(err.message, true); }
+  btn.textContent = "Tải danh sách model";
+});
+
+$("#pp-test").addEventListener("click", async (e) => {
+  const btn = e.target;
+  const out = $("#pp-test-out");
+  btn.disabled = true;
+  btn.textContent = "Đang dịch thử…";
+  out.hidden = true;
+  try {
+    await saveSettings();
+    const r = await api("/api/test", { provider: currentBackend() });
+    out.className = "pp-test-out";
+    out.innerHTML = `<span class="jp">${esc(r.text)}</span>${esc(r.translation)}<small> · ${r.seconds}s${r.model ? " · " + esc(r.model) : ""}</small>`;
+  } catch (err) {
+    out.className = "pp-test-out err";
+    out.textContent = err.message;
+  }
+  out.hidden = false;
+  btn.disabled = false;
+  btn.textContent = "Lưu và dịch thử một câu";
 });
 
 /* ---------------- khởi động ---------------- */

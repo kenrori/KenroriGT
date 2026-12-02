@@ -4,7 +4,7 @@
 - manga-ocr  : chính xác nhất cho tiếng Nhật dọc/ngang (pip install manga-ocr; nặng, cần torch)
 - rapidocr   : nhanh, tốt cho Trung/Nhật (pip install rapidocr-onnxruntime)
 - tesseract  : phổ biến (cài Tesseract + gói jpn/chi_sim; pip install pytesseract)
-- claude     : gửi ảnh cho Claude đọc + dịch luôn một lần (chính xác, tốn phí API)
+- ai         : gửi ảnh cho AI (Claude, GPT, Gemini, Grok…) đọc + dịch luôn một lần (chính xác, tốn phí API)
 """
 from __future__ import annotations
 
@@ -54,7 +54,9 @@ class OCR:
             import winocr
 
             self._impl = winocr
-        elif engine != "claude":
+        elif engine in ("ai", "claude"):
+            self.engine = "ai"
+        else:
             raise ValueError(f"OCR engine không hỗ trợ: {engine}")
 
     def read(self, img: Image.Image) -> str:
@@ -71,7 +73,7 @@ class OCR:
         if self.engine == "winocr":
             res = self._impl.recognize_pil_sync(img.convert("RGBA"), WIN_LANG.get(self.lang, "en-US"))
             return clean(res["text"], self.lang)
-        raise RuntimeError("Engine 'claude' đọc ảnh trực tiếp qua ClaudeTranslator.ocr_translate_image")
+        raise RuntimeError("Engine 'ai' đọc ảnh trực tiếp qua translator.ocr_translate_image")
 
 
 def to_png(img: Image.Image) -> bytes:

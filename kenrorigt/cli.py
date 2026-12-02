@@ -125,6 +125,40 @@ def cmd_extract(a) -> int:
     return 0
 
 
+def make_translator(a, src, tgt, **kw):
+    from . import translators
+
+    # Key lấy từ --api-key, hoặc biến môi trường của dịch vụ (vd. OPENAI_API_KEY).
+    return translators.make(a.backend, src, tgt, a.glossary, model=a.model or "", effort=a.effort,
+                            api_key=a.api_key or "", base_url=a.base_url or "", **kw)
+
+
+def cmd_providers(a) -> int:
+    from .translators import PROVIDERS, env_key
+
+    groups = {"ai": "AI hiểu ngữ cảnh", "mt": "Máy dịch", "local": "Chạy trên máy"}
+    for g, title in groups.items():
+        print(f"\n{title}:")
+        for p in PROVIDERS.values():
+            if p.group != g:
+                continue
+            key = "không cần key" if not p.needs_key else ("có key" if env_key(p) else f"key: {'/'.join(p.key_env)}")
+            extra = f", model mặc định {p.default_model}" if p.default_model else ""
+            vis = ", đọc ảnh" if p.vision else ""
+            print(f"  {p.id:<11} {p.name} ({key}{extra}{vis})")
+    return 0
+
+
+def cmd_models(a) -> int:
+    tr = make_translator(a, "ja", "vi")
+    if not hasattr(tr, "list_models"):
+        print("Dịch vụ này không có danh sách model.")
+        return 1
+    for m in tr.list_models():
+        print(m)
+    return 0
+
+
 def cmd_translate(a) -> int:
     from . import translators
     from .project import Project
@@ -132,12 +166,7 @@ def cmd_translate(a) -> int:
     proj = Project.load(a.project)
     src = a.src or proj.source_lang
     tgt = a.to or proj.target_lang
-    kw = {}
-    if a.backend == "claude":
-        kw = {"model": a.model or "claude-opus-5-5", "effort": a.effort}
-    elif a.backend == "ollama" and a.model:
-        kw = {"model": a.model}
-    tr = translators.make(a.backend, src, tgt, a.glossary, style=a.style, **kw)
+    tr = make_translator(a, src, tgt, style=a.style)
     if a.batch:
         tr.batch_size = a.batch
     todo = [e for e in proj.entries if a.redo or not e.translation]
@@ -218,18 +247,15 @@ def cmd_screen(a) -> int:
     from .screen.overlay import Overlay
     from .screen.pipeline import Worker
 
-    kw = {}
-    if a.backend == "claude":
-        kw = {"model": a.model or "claude-opus-5-5", "effort": a.effort}
-    elif a.backend == "ollama" and a.model:
-        kw = {"model": a.model}
-    tr = translators.make(a.backend, a.src, a.to, a.glossary, **kw)
+    tr = make_translator(a, a.src, a.to)
     ocr = None
     if a.mode == "ocr":
         from .screen.ocr import OCR
 
-        if a.ocr == "claude" and a.backend != "claude":
-            print("--ocr claude cần --backend claude")
+        if a.ocr == "claude":
+            a.ocr = "ai"
+        if a.ocr == "ai" and not tr.vision:
+            print(f"--ocr ai cần dịch vụ AI đọc được ảnh ({', '.join(translators.vision_providers())})")
             return 1
         ocr = OCR(a.ocr, a.src)
     worker = Worker(tr, ocr, log_path=a.log)
@@ -312,12 +338,30 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--to", default="vi")
     s.set_defaults(fn=cmd_extract)
 
+    from .translators import PROVIDERS, get_provider
+
+    def _backend(v):
+        try:
+            return get_provider(v).id
+        except KeyError as e:
+            raise argparse.ArgumentTypeError(str(e.args[0]))
+
     def add_tr_opts(s, need_src_default=True):
-        s.add_argument("--backend", choices=["claude", "google", "ollama", "echo"], default="claude")
-        s.add_argument("--model", help="model Claude/Ollama (mặc định claude-opus-5-5 / qwen2.5:7b)")
+        s.add_argument("--backend", default="claude", type=_backend,
+                       help=f"dịch vụ dịch: {', '.join(PROVIDERS)} (xem lệnh 'providers')")
+        s.add_argument("--model", help="tên model, vd. claude-opus-5-5, gpt-5-mini, gemini-2.5-flash, qwen2.5:7b")
+        s.add_argument("--api-key", help="API key (nên dùng biến môi trường thay vì gõ ở đây)")
+        s.add_argument("--base-url", help="địa chỉ API cho Ollama/LM Studio/dịch vụ kiểu OpenAI")
         s.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"],
                        help="độ kỹ khi dịch bằng Claude")
         s.add_argument("--glossary", help='file JSON {"Tên gốc": "Tên dịch"}')
+
+    s = sub.add_parser("providers", help="Danh sách dịch vụ dịch / AI hỗ trợ")
+    s.set_defaults(fn=cmd_providers)
+
+    s = sub.add_parser("models", help="Liệt kê model của một dịch vụ (cần key)")
+    add_tr_opts(s)
+    s.set_defaults(fn=cmd_models)
 
     s = sub.add_parser("translate", help="Dịch file dự án")
     s.add_argument("project")
@@ -358,7 +402,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("screen", help="Overlay dịch trực tiếp khi chơi (Visual Novel)")
     s.add_argument("--mode", choices=["clipboard", "ocr"], default="clipboard")
-    s.add_argument("--ocr", choices=["winocr", "manga-ocr", "rapidocr", "tesseract", "claude"], default="winocr")
+    s.add_argument("--ocr", choices=["winocr", "manga-ocr", "rapidocr", "tesseract", "ai", "claude"], default="winocr",
+                   help="ai = gửi ảnh cho AI (Claude/GPT/Gemini…) đọc và dịch luôn")
     add_tr_opts(s)
     s.add_argument("--from", dest="src", default="ja")
     s.add_argument("--to", default="vi")
@@ -375,6 +420,6 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv if argv is not None else (sys.argv[1:] or ["ui"]))
     try:
         return a.fn(a)
-    except (FileNotFoundError, NotADirectoryError, KeyError, ValueError) as e:
+    except (FileNotFoundError, NotADirectoryError, KeyError, ValueError, RuntimeError, ImportError) as e:
         print(f"Lỗi: {e}")
         return 1

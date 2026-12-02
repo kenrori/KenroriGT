@@ -140,7 +140,7 @@
               <option value="manga-ocr">manga-ocr (chính xác nhất cho tiếng Nhật)</option>
               <option value="rapidocr">RapidOCR (nhanh, tốt cho tiếng Trung)</option>
               <option value="tesseract">Tesseract</option>
-              <option value="claude">Claude đọc ảnh và dịch luôn</option>
+              <option value="ai" id="ocr-ai">AI đọc ảnh và dịch luôn (Claude, ChatGPT, Gemini, Grok)</option>
             </select>
           </label>
         </div>
@@ -162,12 +162,36 @@
     <section class="view" id="view-settings" hidden>
       <header class="view-head"><div><h1>Cài đặt</h1><p class="sub">Áp dụng cho cả dịch file và cửa sổ dịch.</p></div></header>
       <form id="settings-form" class="settings">
-        <fieldset class="choice-tiles three">
+        <fieldset class="providers" id="providers">
           <legend>Dịch bằng</legend>
-          <label class="tile"><input type="radio" name="backend" value="claude"><span class="tile-body"><strong>Claude</strong><span>Hiểu ngữ cảnh, xưng hô tự nhiên. Cần API key, tính phí theo lượng chữ.</span></span></label>
-          <label class="tile"><input type="radio" name="backend" value="google"><span class="tile-body"><strong>Google Dịch</strong><span>Miễn phí, nhanh. Dịch sát chữ, đôi khi bị giới hạn.</span></span></label>
-          <label class="tile"><input type="radio" name="backend" value="ollama"><span class="tile-body"><strong>Ollama</strong><span>Chạy model trên máy, miễn phí và offline. Cần cài Ollama.</span></span></label>
+          <!-- app.js điền danh sách dịch vụ theo nhóm -->
         </fieldset>
+
+        <section class="provider-panel" id="provider-panel" aria-live="polite">
+          <div class="pp-head">
+            <div><h2 id="pp-name">Claude</h2><p class="sub" id="pp-blurb"></p></div>
+            <span class="tag" id="pp-key-tag"></span>
+          </div>
+          <label class="field" id="pp-key-field"><span>API key</span>
+            <input name="api_key" type="password" autocomplete="off" placeholder="Dán key vào đây">
+            <small><span id="key-state"></span> <a id="pp-key-link" target="_blank" rel="noopener">Lấy key</a>
+              <button type="button" class="linkish" id="pp-key-clear" hidden>Xoá key đã lưu</button></small></label>
+          <label class="field" id="pp-url-field"><span>Địa chỉ API</span>
+            <input name="base_url" id="base-url-input" placeholder="http://localhost:11434/v1" autocomplete="off">
+            <small>Địa chỉ kiểu OpenAI, thường kết thúc bằng <code>/v1</code>.</small></label>
+          <div class="row" id="pp-model-row">
+            <label class="field model-field"><span>Model</span>
+              <input name="model" id="model-input" list="model-list" autocomplete="off">
+              <datalist id="model-list"></datalist>
+              <small>Để trống để dùng mặc định. <button type="button" class="linkish" id="pp-load-models">Tải danh sách model</button></small></label>
+            <label class="field claude-only"><span>Độ kỹ khi dịch file</span>
+              <select name="effort"><option value="low">Nhanh</option><option value="medium">Cân bằng</option><option value="high">Kỹ</option></select></label>
+          </div>
+          <div class="pp-test">
+            <button type="button" class="ghost small" id="pp-test">Lưu và dịch thử một câu</button>
+            <p class="pp-test-out" id="pp-test-out" hidden></p>
+          </div>
+        </section>
 
         <div class="row">
           <label class="field"><span>Ngôn ngữ gốc</span>
@@ -175,15 +199,6 @@
           <label class="field"><span>Dịch sang</span>
             <select name="tgt"><option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option></select></label>
         </div>
-
-        <div class="claude-only">
-          <label class="field"><span>API key của Anthropic</span>
-            <input name="api_key" type="password" placeholder="sk-ant-…" autocomplete="off">
-            <small id="key-state"></small></label>
-          <label class="field"><span>Độ kỹ khi dịch file</span>
-            <select name="effort"><option value="low">Nhanh</option><option value="medium">Cân bằng</option><option value="high">Kỹ</option></select></label>
-        </div>
-        <label class="field model-field"><span>Model</span><input name="model" id="model-input" placeholder="claude-opus-5-5"><small>Để trống để dùng mặc định.</small></label>
 
         <label class="field"><span>Văn phong</span>
           <input name="style" placeholder="Ví dụ: giọng học đường, nhân vật chính xưng tớ – cậu với bạn bè"></label>

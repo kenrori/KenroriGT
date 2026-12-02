@@ -110,7 +110,7 @@ class Worker:
         while True:
             kind, payload = self.inbox.get()
             try:
-                if kind == "image" and self.ocr is not None and self.ocr.engine == "claude":
+                if kind == "image" and self.ocr is not None and self.ocr.engine in ("ai", "claude"):
                     from .ocr import to_png
 
                     orig, tl = self.translator.ocr_translate_image(to_png(payload))
