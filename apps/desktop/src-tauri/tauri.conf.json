@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kenrori Localize",
+  "identifier": "com.kenrori.localize",
+  "build": { "frontendDist": "../dist", "beforeBuildCommand":"npm run build" },
+  "app": {
+    "windows": [{"label":"main","title":"Kenrori Localize","width":1200,"height":780,"minWidth":360,"minHeight":520}],
+    "security": {
+      "capabilities": [{"identifier":"local-reader","windows":["main"],"permissions":[]}],
+      "csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'"
+    }
+  },
+  "bundle":{"active":false,"icon":["icons/icon.ico"]}
+}

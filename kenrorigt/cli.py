@@ -1,4 +1,4 @@
-"""Dòng lệnh KenroriGT (Kenrori Game Translation)."""
+"""Dòng lệnh Kenrori Localize."""
 from __future__ import annotations
 
 import argparse
@@ -12,8 +12,8 @@ HOME_DL = Path(os.environ.get("KENRORIGT_HOME", Path.home() / ".kenrorigt")) / "
 
 VN_ADVICE = """\
 → Đây là Visual Novel: có thể vừa chơi vừa dịch bằng overlay:
-    kenrorigt screen --mode clipboard   (khuyên dùng, kèm Textractor/LunaHook: lấy text thẳng từ game)
-    kenrorigt screen --mode ocr         (không cần hook: chọn vùng khung thoại, OCR + dịch)"""
+    kenrori-localize screen --mode clipboard   (khuyên dùng, kèm Textractor/LunaHook: lấy text thẳng từ game)
+    kenrori-localize screen --mode ocr         (không cần hook: chọn vùng khung thoại, OCR + dịch)"""
 
 
 def _print_engine(det: engines.Detection | None, eng: engines.Engine) -> None:
@@ -28,7 +28,7 @@ def _print_engine(det: engines.Detection | None, eng: engines.Engine) -> None:
               "hook": "hook text / dịch màn hình", "ocr": "dịch màn hình (OCR)"}[eng.method]
     print(f"Cách dịch phù hợp: {method}")
     if eng.extractor:
-        print(f"   ✓ kenrorigt hỗ trợ trích xuất trực tiếp:  kenrorigt extract <thư mục game>")
+        print(f"   ✓ Kenrori Localize hỗ trợ trích xuất trực tiếp:  kenrori-localize extract <thư mục game>")
     if eng.tools:
         print("Công cụ gợi ý: " + "; ".join(eng.tools))
     if eng.notes:
@@ -40,8 +40,8 @@ def _print_engine(det: engines.Detection | None, eng: engines.Engine) -> None:
 def cmd_detect(a) -> int:
     dets = engines.detect(a.path)
     if not dets:
-        print("Không nhận ra engine. Xem cấu trúc bằng: kenrorigt tree", a.path)
-        print("Bạn vẫn có thể dịch bằng overlay: kenrorigt screen --mode ocr")
+        print("Không nhận ra engine. Xem cấu trúc bằng: kenrori-localize tree", a.path)
+        print("Bạn vẫn có thể dịch bằng overlay: kenrori-localize screen --mode ocr")
         return 1
     _print_engine(dets[0], dets[0].engine)
     others = [d for d in dets[1:] if d.score >= 4]
@@ -60,7 +60,7 @@ def cmd_lookup(a) -> int:
         return 2
     if not results:
         print(f"Không tìm thấy '{a.name}' trên VNDB / PCGamingWiki. Hãy thử tên tiếng Anh/Nhật, "
-              "hoặc trỏ thẳng tới thư mục game: kenrorigt scan <thư mục>")
+              "hoặc trỏ thẳng tới thư mục game: kenrori-localize scan <thư mục>")
         return 1
     for r in results:
         print(f"[{r.source}] {r.title}")
@@ -126,6 +126,10 @@ def cmd_extract(a) -> int:
         print(f"Game nằm trong thư mục con: {d.subdir}")
     proj = extractors.extract(eng, root, src=a.src, tgt=a.to)
     proj.source_lang, proj.target_lang = a.src, a.to
+    if Path(a.out).exists():
+        from .project import Project
+        proj.inherit(Project.load(a.out))
+        print(f"{len(proj.history)} bản cũ cần xem lại trong history.")
     proj.save(a.out)
     kinds: dict[str, int] = {}
     for e in proj.entries:
@@ -176,7 +180,9 @@ def cmd_translate(a) -> int:
     proj = Project.load(a.project)
     src = a.src or proj.source_lang
     tgt = a.to or proj.target_lang
-    tr = make_translator(a, src, tgt, style=a.style)
+    if (src, tgt) != (proj.source_lang, proj.target_lang):
+        raise ValueError("Cặp ngôn ngữ khác dự án. Hãy trích xuất ra tệp khác.")
+    tr = make_translator(a, src, tgt, style=a.style, cache_scope=proj.project_id)
     if a.batch:
         tr.batch_size = a.batch
     todo = [e for e in proj.entries if a.redo or not e.translation]
@@ -208,8 +214,8 @@ def cmd_inject(a) -> int:
     if extractors.mode(proj.engine) == "patch":
         print("Đã chèn bản dịch dạng patch: file gốc của game không bị thay đổi.")
     else:
-        print("Đã chèn bản dịch vào file kịch bản; bản gốc được sao lưu thành .bak "
-              "(gỡ bằng: kenrorigt remove).")
+        print("Đã chèn bản dịch vào file kịch bản; bản gốc được sao lưu theo bản game và kiểm tra SHA-256 "
+              "(gỡ bằng: kenrori-localize remove).")
     print(f"Đã ghi {len(files)} file:")
     for f in files[:20]:
         print("  ", f)
@@ -221,7 +227,7 @@ def cmd_remove(a) -> int:
     from .project import Project
 
     files = extractors.remove(Project.load(a.project))
-    print(f"Đã gỡ bản dịch, game đã về bản gốc ({len(files)} mục được xoá/khôi phục).")
+    print(f"Đã xử lý yêu cầu gỡ theo nhật ký ({len(files)} mục được xoá/khôi phục).")
     return 0
 
 
@@ -246,7 +252,12 @@ def cmd_import(a) -> int:
     from .project import Project
 
     proj = Project.load(a.project)
-    n = proj.import_csv(a.csv)
+    conflicts = []
+    n = proj.import_csv(a.csv, confirm_legacy=a.confirm_legacy, conflicts=conflicts)
+    if conflicts:
+        print(f"CSV xung đột ở dòng {conflicts[:20]} (tổng {len(conflicts)}). Chưa ghi thay đổi.")
+        print("CSV cũ chỉ dùng --confirm-legacy sau khi kiểm tra game, cảnh và ngôn ngữ.")
+        return 1
     proj.save(a.project)
     print(f"Đã cập nhật {n} bản dịch.")
     return 0
@@ -324,7 +335,7 @@ def cmd_selftest(a) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="kenrorigt", description="KenroriGT (Kenrori Game Translation): nhận diện engine & dịch game.")
+    p = argparse.ArgumentParser(prog="kenrori-localize", description="Kenrori Localize: nhận diện engine & dịch game.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("ui", help="Mở giao diện đồ hoạ")
@@ -429,12 +440,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("import", help="Nhập lại CSV đã hiệu đính")
     s.add_argument("project")
     s.add_argument("csv")
+    s.add_argument("--confirm-legacy", action="store_true", help="Đã xác minh nguồn và ngữ cảnh CSV cũ")
     s.set_defaults(fn=cmd_import)
 
     s = sub.add_parser("unity-plugin", help="Cài (hoặc gỡ) BepInEx + XUnity.AutoTranslator vào game Unity")
     s.add_argument("path")
     s.add_argument("--zip", action="append", help="dùng file zip đã tải sẵn thay vì tải từ GitHub (dùng 2 lần)")
-    s.add_argument("--remove", action="store_true", help="gỡ plugin do KenroriGT đã cài")
+    s.add_argument("--remove", action="store_true", help="gỡ plugin do Kenrori Localize đã cài")
     s.set_defaults(fn=cmd_unity_plugin)
 
     s = sub.add_parser("screen", help="Overlay dịch trực tiếp khi chơi (Visual Novel)")
@@ -457,6 +469,6 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv if argv is not None else (sys.argv[1:] or ["ui"]))
     try:
         return a.fn(a)
-    except (FileNotFoundError, NotADirectoryError, KeyError, ValueError, RuntimeError, ImportError) as e:
+    except (OSError, KeyError, ValueError, RuntimeError, ImportError) as e:
         print(f"Lỗi: {e}")
         return 1

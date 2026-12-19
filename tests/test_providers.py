@@ -72,7 +72,7 @@ def test_openai_compatible(monkeypatch):
     system = body["messages"][0]["content"]
     assert "Vietnamese" in system and "ハロルド → Harold" in system
     # lần sau lấy từ cache, không gọi lại
-    tr.translate_batch(["こんにちは"])
+    tr.translate_batch(["こんにちは"], ["ハロルド"])
     assert len(sent) == 1
 
 
@@ -254,3 +254,22 @@ def test_screen_start_key_in_env_not_argv(home, monkeypatch):
     server.api_settings_set({"backend": "deepseek", "provider": "deepseek", "api_key": "d"})
     with pytest.raises(ValueError, match="không đọc được ảnh"):
         server.api_screen_start({"screen_mode": "ocr", "ocr": "ai"})
+
+
+def test_cache_separate_per_project_and_speaker(tmp_path):
+    class Counting(translators.Translator):
+        name = "count"
+        calls = 0
+
+        def _translate(self, texts, speakers):
+            Counting.calls += 1
+            return [f"{self.cache_scope}:{self.style}:{s}:{t}" for t, s in zip(texts, speakers)]
+
+    cache = translators.Cache(tmp_path / "project-cache.sqlite")
+    a = Counting("ja", "vi", cache=cache, cache_scope="game-a", style="school")
+    b = Counting("ja", "vi", cache=cache, cache_scope="game-b", style="school")
+    c = Counting("ja", "vi", cache=cache, cache_scope="game-a", style="fantasy")
+    assert a.translate("同じ", "A") != b.translate("同じ", "A")
+    assert a.translate("同じ", "A") != a.translate("同じ", "B")
+    assert a.translate("同じ", "A") != c.translate("同じ", "A")
+    assert Counting.calls == 4

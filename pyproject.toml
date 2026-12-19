@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kenrorigt"
 version = "0.3.1"
-description = "KenroriGT (Kenrori Game Translation): Nhận diện engine game, xem cấu trúc dữ liệu, trích xuất/dịch/chèn text và dịch màn hình cho Visual Novel"
+description = "Kenrori Localize: Nhận diện engine game, xem cấu trúc dữ liệu, trích xuất/dịch/chèn text và dịch màn hình cho Visual Novel"
 requires-python = ">=3.10"
 dependencies = ["requests", "pillow"]
 
@@ -21,6 +21,7 @@ unity = ["UnityPy"]
 all = ["anthropic>=2.16", "mss", "pytesseract", "UnityPy"]
 
 [project.scripts]
+kenrori-localize = "kenrorigt.cli:main"
 kenrorigt = "kenrorigt.cli:main"
 
 [tool.setuptools.packages.find]

@@ -38,7 +38,7 @@ ENGINES: list[Engine] = [
         extractor="renpy", method="file",
         tools=["unrpa (giải nén .rpa)", "unrpyc (dịch ngược .rpyc)",
                "Hệ thống tl/ có sẵn của Ren'Py (renpy.sh . translate vietnamese)"],
-        notes="Nếu chỉ có .rpa/.rpyc: giải nén bằng unrpa, dịch ngược bằng unrpyc rồi chạy `kenrorigt extract`.",
+        notes="Nếu chỉ có .rpa/.rpyc: giải nén bằng unrpa, dịch ngược bằng unrpyc rồi chạy `kenrori-localize extract`.",
     ),
     Engine(
         "rpgmaker_mv", "RPG Maker MV", False,
@@ -93,7 +93,7 @@ ENGINES: list[Engine] = [
         {b"TVP(KIRIKIRI)": 6, b"KIRIKIRI": 4, b"krkr": 2, b"XP3\r\n": 2},
         method="hook",
         tools=["GARbro (mở .xp3)", "KrkrExtract / KrkrzExtract", "Textractor (hook text)"],
-        notes="Phần lớn game krkrZ có mã hoá .xp3. Cách nhanh nhất: Textractor + `kenrorigt screen --mode clipboard`.",
+        notes="Phần lớn game krkrZ có mã hoá .xp3. Cách nhanh nhất: Textractor + `kenrori-localize screen --mode clipboard`.",
     ),
     Engine(
         "siglus", "SiglusEngine (Key/Visual Arts)", True,
@@ -178,9 +178,9 @@ ENGINES: list[Engine] = [
          "GameAssembly.dll": 3, "*_Data/StreamingAssets/*": 1},
         {b"UnityPlayer": 3},
         extractor="unity", method="plugin",
-        tools=["BepInEx + XUnity.AutoTranslator (KenroriGT cài giúp)",
+        tools=["BepInEx + XUnity.AutoTranslator (Kenrori Localize cài giúp)",
                "AssetStudio / UABEA (xem, sửa asset bằng tay)", "Il2CppDumper (nếu IL2CPP)"],
-        notes="Có thể là VN làm bằng Unity (Naninovel, Fungus, Utage...). KenroriGT lấy chữ trong asset và chữ hiện ra "
+        notes="Có thể là VN làm bằng Unity (Naninovel, Fungus, Utage...). Kenrori Localize lấy chữ trong asset và chữ hiện ra "
               "khi chơi, bạn dịch và soát rồi chèn dạng patch qua XUnity.AutoTranslator. File gốc không bị sửa.",
     ),
     Engine(

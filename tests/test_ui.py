@@ -114,3 +114,34 @@ def test_extract_subdir_and_manual_engine(srv, tmp_path):
     assert code == 200 and p["name"] == "YARISUTE" and p["total"] > 0 and p["root"].endswith("data")
     code, r = call("/api/extract", {"path": str(tmp_path / "YARISUTE"), "engine": "nwjs"})
     assert code == 400 and "Chưa có bộ trích xuất" in r["error"]
+
+
+def test_same_folder_name_projects_are_isolated(srv, tmp_path):
+    call, _ = srv
+    a = tmp_path / "a" / "Game"
+    b = tmp_path / "b" / "Game"
+    mv_game(a)
+    mv_game(b)
+    call("/api/settings", {"backend": "echo", "style": "school", "glossary": {"A": "One"}})
+    code, p = call("/api/extract", {"path": str(a)})
+    assert code == 200
+    _, page = call("/api/entries?name=" + p["name"])
+    entry = page["entries"][0]
+    call("/api/entry", {"name": p["name"], "id": entry["id"], "translation": "Only A"})
+    call("/api/settings", {"style": "fantasy", "glossary": {"A": "Two"}})
+    code, q = call("/api/extract", {"path": str(b)})
+    assert code == 200 and p["name"] != q["name"] and q["done"] == 0
+    assert q["translation_settings"]["style"] == "fantasy"
+    code, p2 = call("/api/extract", {"path": str(a)})
+    assert code == 200 and p2["name"] == p["name"] and p2["done"] == 1
+    assert p2["translation_settings"]["style"] == "school"
+    assert p2["translation_settings"]["glossary"] == {"A": "One"}
+    _, page = call("/api/entries?name=" + p["name"])
+    assert page["entries"][0]["translation"] == "Only A"
+    code, q2 = call("/api/project/settings", {"name": q["name"], "style": "custom",
+                                              "glossary": {"B": "Three"}, "backend": "echo"})
+    assert code == 200 and q2["translation_settings"]["style"] == "custom"
+    _, page = call("/api/entries?name=" + p["name"])
+    assert page["summary"]["translation_settings"]["style"] == "school"
+    _, projects = call("/api/projects")
+    assert len(projects["projects"]) == 2

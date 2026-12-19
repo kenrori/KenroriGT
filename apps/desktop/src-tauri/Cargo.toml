@@ -1,0 +1,22 @@
+[package]
+name = "kenrori-localize"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+localize-store = { path = "../../../crates/localize-store" }
+localize-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "2", features = ["custom-protocol"] }
+rfd = "0.15"
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-build = "2"
+
+[dev-dependencies]
+tempfile.workspace = true

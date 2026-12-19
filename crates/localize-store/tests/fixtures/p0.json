@@ -1,0 +1,31 @@
+{
+ "engine": "tyrano",
+ "root": "missing",
+ "source_lang": "ja",
+ "target_lang": "vi",
+ "entries": [
+  {
+   "id": "a",
+   "file": "start.ks",
+   "text": "こんにちは！",
+   "translation": "Xin chào!",
+   "speaker": "猫",
+   "kind": "dialogue",
+   "loc": [
+    1,
+    "line"
+   ],
+   "context": ""
+  }
+ ],
+ "translation_settings": null,
+ "project_id": "793bd9af-2927-47d9-a68b-2e2972c85382",
+ "installation": "",
+ "history": [
+  {
+   "text": "前",
+   "translation": "trước"
+  }
+ ],
+ "source_hashes": {}
+}

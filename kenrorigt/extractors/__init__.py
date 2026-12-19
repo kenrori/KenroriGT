@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..project import Project
+from ..project import Project, game_key
 from . import renpy, rpgmaker_mv, tyrano, unity
 
 EXTRACTORS = {
@@ -20,20 +20,22 @@ def get(engine_id: str):
     if mod is None:
         raise KeyError(
             f"Chưa có bộ trích xuất cho engine '{engine_id}'. "
-            "Hãy dùng chế độ dịch màn hình (kenrorigt screen) hoặc công cụ gợi ý trong `kenrorigt detect`."
+            "Hãy dùng chế độ dịch màn hình (kenrori-localize screen) hoặc công cụ gợi ý trong `kenrori-localize detect`."
         )
     return mod
 
 
 def extract(engine_id: str, root: str | Path, src: str = "ja", tgt: str = "vi") -> Project:
     mod = get(engine_id)
-    if mod is unity:
-        return unity.extract(root, src=src, tgt=tgt)
-    return mod.extract(root)
+    project = unity.extract(root, src=src, tgt=tgt) if mod is unity else mod.extract(root)
+    project.engine = engine_id
+    project.source_lang, project.target_lang = src, tgt
+    project.installation = game_key(Path(root), engine_id)
+    return project
 
 
 def mode(engine_id: str) -> str:
-    """"patch": bản dịch nằm riêng, file gốc không đổi. "replace": sửa file gốc (có sao lưu .bak)."""
+    """"patch": bản dịch nằm riêng, file gốc không đổi. "replace": sửa file gốc (có nhật ký và bản sao lưu)."""
     return get(engine_id).MODE
 
 
@@ -43,37 +45,38 @@ def remove(proj: Project) -> list[Path]:
 
 
 README_PATCH = """Bản dịch {lang} cho {game}
-Tạo bởi KenroriGT (Kenrori Game Translation) — engine: {engine}
+Tạo bởi Kenrori Localize — engine: {engine}
 
 CÀI ĐẶT
-  Giải nén toàn bộ vào thư mục game (nơi có file .exe), chọn "Ghi đè" khi được hỏi.
+  Đóng game. Giải nén vào thư mục tạm, đối chiếu SHA-256 với SHA256SUMS.txt.
+  Chỉ sao chép tệp mới. Nếu trùng tên, dừng để kiểm tra phiên bản và sao lưu riêng.
+  Ghi lại tệp đã tạo và tệp đã thay thế cùng bản sao gốc đúng phiên bản.
   {install}
 
 GỠ BẢN DỊCH
+  Chỉ gỡ tệp đã ghi nhận khi cài và còn khớp SHA-256. Nếu khác, dừng để kiểm tra.
+  Xóa riêng tệp đã tạo. Khôi phục tệp đã thay bằng bản sao gốc đã xác minh.
   {uninstall}
 """
 INSTALL = {
-    "renpy": ("File gốc của game không bị thay đổi.",
-              "Xoá file game/zz_kenrorigt_{lang}.rpy (và file font đi kèm nếu có)."),
-    "rpgmaker_mv": ("Dữ liệu gốc trong thư mục data/ không bị thay đổi; bản dịch nằm trong {out}/ "
-                    "và được bật bằng plugin KenroriGT_{lang}.",
-                    "Mở js/plugins.js, đổi \"status\":true của KenroriGT_{lang} thành false, "
-                    "hoặc xoá thư mục {out}/ và file js/plugins/KenroriGT_{lang}.js."),
-    "tyrano": ("Patch này thay thế một số file kịch bản .ks. Hãy sao lưu thư mục data/scenario trước khi cài.",
-               "Chép lại các file .ks từ bản sao lưu."),
+    "renpy": ("Chép tệp dịch và font đi kèm vào game/.", "Kiểm tra tệp zz_kenrorigt_{lang}.rpy và font."),
+    "rpgmaker_mv": ("Chép các tệp trong {out}/ và plugin vào đúng vị trí. Sao lưu js/plugins.js. "
+                    'Trong mảng $plugins, thêm {{"name":"KenroriGT_{lang}","status":true,"description":"",'
+                    '"parameters":{{}}}} ở cuối, ngăn cách bằng dấu phẩy nếu đã có plugin khác.',
+                    "Gỡ riêng mục KenroriGT_{lang} trong js/plugins.js. Giữ nguyên các plugin khác và thư mục chung."),
+    "tyrano": ("Đối chiếu bản game sạch và sao lưu từng tệp .ks trước khi thay.",
+               "Khôi phục từng tệp .ks đã thay từ bản sao đúng phiên bản."),
+    "unity": ("Cần XUnity.AutoTranslator và BepInEx phù hợp. Kiểm tra cấu hình trước khi dùng.",
+              "Giữ nguyên thư mục BepInEx dùng chung, các mod và cấu hình riêng. "
+              "Chỉ gỡ từng tệp plugin nếu chính lần cài này tạo ra và mod khác không cần."),
 }
 INSTALL["rpgmaker_mz"] = INSTALL["rpgmaker_mv"]
-INSTALL["unity"] = (
-    "File gốc của game không bị thay đổi. Bản dịch nằm trong BepInEx/Translation/{lang}/Text/KenroriGT.txt và "
-    "được plugin XUnity.AutoTranslator hiển thị khi chơi. Nếu patch không kèm BepInEx, hãy cài BepInEx và "
-    "XUnity.AutoTranslator trước. Trong game: Alt+T bật/tắt bản dịch, Alt+0 mở bảng của XUnity.",
-    "Xoá thư mục BepInEx và các file winhttp.dll, doorstop_config.ini, .doorstop_version (nếu có) "
-    "trong thư mục game.")
 
 
 def export_patch(proj: Project, zip_path: str | Path) -> Path:
     """Đóng gói các file của bản dịch (đường dẫn tương đối như trong game) thành .zip để chia sẻ."""
     import zipfile
+    import hashlib
 
     root = Path(proj.root)
     files = get(proj.engine).patch_files(proj)
@@ -84,13 +87,21 @@ def export_patch(proj: Project, zip_path: str | Path) -> Path:
         out_dir = next((f.parent.relative_to(root).as_posix() for f in files if f.suffix == ".json"), "data_" + proj.target_lang)
     install, uninstall = (t.format(lang=proj.target_lang, out=out_dir) for t in INSTALL[proj.engine])
     zip_path = Path(zip_path)
+    if zip_path.suffix.lower() != ".zip" or zip_path.is_symlink():
+        raise ValueError("Hãy chọn một đường dẫn ZIP riêng.")
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        sums = []
         for f in files:
-            z.write(f, f.relative_to(root).as_posix())
+            data = f.read_bytes()
+            name = f.relative_to(root).as_posix()
+            sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+            z.writestr(name, data)
         for arc, data in getattr(get(proj.engine), "patch_extra", lambda _p: {})(proj).items():
+            sums.append(f"{hashlib.sha256(data.encode()).hexdigest()}  {arc}")
             z.writestr(arc, data)
-        z.writestr("README_KenroriGT.txt", README_PATCH.format(
+        z.writestr("SHA256SUMS.txt", "\n".join(sums) + "\n")
+        z.writestr("README_kenrori-localize.txt", README_PATCH.format(
             lang=proj.target_lang, game=root.name, engine=proj.engine, install=install, uninstall=uninstall))
     return zip_path
 

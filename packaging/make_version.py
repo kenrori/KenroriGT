@@ -12,11 +12,11 @@ v4 = nums[:4]
   kids=[
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'Kenrori'),
-      StringStruct('FileDescription', 'KenroriGT - Kenrori Game Translation'),
+      StringStruct('FileDescription', 'Kenrori Localize'),
       StringStruct('FileVersion', '{version}'),
-      StringStruct('InternalName', 'KenroriGT'),
-      StringStruct('OriginalFilename', 'KenroriGT.exe'),
-      StringStruct('ProductName', 'Kenrori Game Translation'),
+      StringStruct('InternalName', 'Kenrori Localize'),
+      StringStruct('OriginalFilename', 'kenrori-localize.exe'),
+      StringStruct('ProductName', 'Kenrori Localize'),
       StringStruct('ProductVersion', '{version}')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

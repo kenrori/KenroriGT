@@ -80,7 +80,7 @@ function manualPick(folder, current = "") {
   const opts = ENGINE_LIST.filter((e) => e.extractor)
     .map((e) => `<option value="${esc(e.id)}" ${e.id === current ? "selected" : ""}>${esc(e.name)}</option>`).join("");
   return `<div class="manual-pick">
-    <label for="pick-engine"><b>Nhận diện sai hoặc không nhận ra?</b> Tự chọn engine rồi trích xuất. KenroriGT tự tìm thư mục game bên trong.</label>
+    <label for="pick-engine"><b>Nhận diện sai hoặc không nhận ra?</b> Tự chọn engine rồi trích xuất. Kenrori Localize tự tìm thư mục game bên trong.</label>
     <div class="pick-row"><select id="pick-engine"><option value="">Chọn engine…</option>${opts}</select>
     <button class="secondary" data-extract="${esc(folder)}" data-pick="#pick-engine">Trích xuất</button></div></div>`;
 }
@@ -108,7 +108,7 @@ function nextSteps(eng, folder) {
 function verdict(eng, extra = "") {
   const tags = [
     eng.is_vn ? `<span class="tag vn">Visual Novel</span>` : "",
-    eng.extractor ? `<span class="tag ok">KenroriGT trích xuất được</span>` : "",
+    eng.extractor ? `<span class="tag ok">Kenrori Localize trích xuất được</span>` : "",
     `<span class="tag">${esc(METHOD[eng.method])}</span>`,
   ].join("");
   return `<div class="verdict"><span class="label">Engine</span>
@@ -122,7 +122,7 @@ function renderFolder(r) {
       ${manualPick(r.path)}
       ${structureHtml(r)}</div>`;
   }
-  // Ưu tiên engine KenroriGT trích xuất được nếu điểm gần bằng engine bọc ngoài (NW.js, Electron…).
+  // Ưu tiên engine Kenrori Localize trích xuất được nếu điểm gần bằng engine bọc ngoài (NW.js, Electron…).
   let dets = r.detections;
   const ext = dets.find((d) => d.extractor);
   if (ext && !dets[0].extractor && ext.score >= dets[0].score / 2) dets = [ext, ...dets.filter((d) => d !== ext)];
@@ -132,7 +132,7 @@ function renderFolder(r) {
   const others = rest.filter((d) => d.score >= 4);
   return `<div class="result">
     ${verdict(top, meter)}
-    ${top.subdir ? `<p class="note ok">Game nằm trong thư mục con <code>${esc(top.subdir)}</code>. KenroriGT sẽ làm việc với thư mục đó.</p>` : ""}
+    ${top.subdir ? `<p class="note ok">Game nằm trong thư mục con <code>${esc(top.subdir)}</code>. Kenrori Localize sẽ làm việc với thư mục đó.</p>` : ""}
     ${top.notes ? `<p class="note">${esc(top.notes)}</p>` : ""}
     ${nextSteps(top, r.path)}
     ${manualPick(r.path, top.extractor ? top.id : "")}
@@ -232,6 +232,8 @@ let projects = [];
 let page = 0;
 const PAGE = 60;
 let jobTimer = null;
+let linesRequest = 0;
+let optionsProject = null;
 
 async function loadProjects() {
   const r = await api("/api/projects");
@@ -243,13 +245,13 @@ async function loadProjects() {
   // Game vừa kiểm tra đã có dự án thì mở luôn; chưa có thì báo, tránh nhầm với game cũ.
   const norm = (x) => (x || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const scanned = lastScan && projects.find((p) => norm(p.root) === norm(lastScan.path) || norm(p.root).startsWith(norm(lastScan.path) + "/"));
-  if (scanned) currentProject = scanned.name;
+  if (scanned && !projects.some((p) => p.name === currentProject)) currentProject = scanned.name;
   const notice = $("#tr-notice");
   notice.hidden = !lastScan || !!scanned;
   if (lastScan && !scanned) notice.innerHTML = `Game vừa kiểm tra <b>${esc(lastScan.name)}</b> chưa được trích xuất, nên danh sách dưới đây là game khác.
     <button class="link-btn" data-goto="scan">Quay lại bước Nhận diện</button>`;
   if (!projects.some((p) => p.name === currentProject)) currentProject = projects[0].name;
-  $("#project-select").innerHTML = projects.map((p) => `<option value="${esc(p.name)}" ${p.name === currentProject ? "selected" : ""}>${esc(p.name)} (${p.done}/${p.total})</option>`).join("");
+  $("#project-select").innerHTML = projects.map((p) => `<option value="${esc(p.name)}" ${p.name === currentProject ? "selected" : ""}>${esc(p.name)} — ${esc(p.root)} (${p.done}/${p.total})</option>`).join("");
   page = 0;
   loadLines();
 }
@@ -257,7 +259,7 @@ $("#project-select").addEventListener("change", (e) => { currentProject = e.targ
 
 function updateSummary(s) {
   $("#tr-title").textContent = s.name;
-  $("#tr-sub").textContent = `${engineName(s.engine)}, thư mục ${s.root}`;
+  $("#tr-sub").textContent = `${engineName(s.engine)}, thư mục ${s.root} · ${s.src} → ${s.tgt} · ${s.review} bản cũ cần xem lại`;
   const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
   $("#tr-bar").style.width = `${pct}%`;
   $("#tr-count").textContent = `${s.done} / ${s.total} dòng (${pct}%)`;
@@ -265,7 +267,15 @@ function updateSummary(s) {
   $("#tr-run").disabled = s.done >= s.total || !!jobTimer;
   $("#tr-try").disabled = s.done >= s.total || !!jobTimer;
   const opt = $(`#project-select option[value="${CSS.escape(s.name)}"]`);
-  if (opt) opt.textContent = `${s.name} (${s.done}/${s.total})`;
+  if (opt) opt.textContent = `${s.name} — ${s.root} (${s.done}/${s.total})`;
+  if (optionsProject !== s.name) {
+    optionsProject = s.name;
+    const o = s.translation_settings || {};
+    $("#project-style").value = o.style || "";
+    $("#project-glossary").value = JSON.stringify(o.glossary || {}, null, 2);
+    $("#project-backend").value = o.backend || "";
+    $("#project-model").value = o.model || "";
+  }
   const patch = s.mode === "patch";
   $(".patch-row").classList.toggle("replace", !patch);
   $("#patch-mode").textContent = PATCH_TEXT[s.engine] ? PATCH_TEXT[s.engine](s.tgt) : (patch
@@ -282,8 +292,8 @@ const PATCH_TEXT = {
   renpy: (l) => `Dạng patch: bản dịch nằm trong một file riêng (game/zz_kenrorigt_${l}.rpy). File gốc của game giữ nguyên.`,
   rpgmaker_mv: RPG_TEXT,
   rpgmaker_mz: RPG_TEXT,
-  unity: (l) => `Dạng patch: bản dịch nằm trong BepInEx/Translation/${l}/Text/KenroriGT.txt và được plugin XUnity.AutoTranslator hiển thị trong game. File gốc của game không bị sửa; Gỡ bản dịch xoá luôn plugin nếu KenroriGT đã cài.`,
-  tyrano: () => "TyranoScript không nạp được kịch bản từ thư mục khác, nên bản dịch ghi thẳng vào file .ks. Bản gốc được sao lưu thành .ks.bak; bấm Gỡ bản dịch để khôi phục.",
+  unity: (l) => `Dạng patch: bản dịch nằm trong BepInEx/Translation/${l}/Text/KenroriGT.txt và được plugin XUnity.AutoTranslator hiển thị trong game. File gốc của game không bị sửa; Gỡ bản dịch xoá luôn plugin nếu Kenrori Localize đã cài.`,
+  tyrano: () => "TyranoScript không nạp được kịch bản từ thư mục khác, nên bản dịch ghi thẳng vào file .ks. Bản gốc được lưu riêng theo bản game và kiểm tra SHA-256; bấm Gỡ bản dịch để khôi phục.",
 };
 const ENGINE_NAMES = { unity: "Unity", renpy: "Ren'Py", rpgmaker_mv: "RPG Maker MV", rpgmaker_mz: "RPG Maker MZ", tyrano: "TyranoScript" };
 const engineName = (id) => ENGINE_NAMES[id] || id;
@@ -291,15 +301,18 @@ const KIND = { dialogue: "", choice: "Lựa chọn", name: "Tên", ui: "Giao di�
 
 async function loadLines() {
   if (!currentProject) return;
+  const requestedProject = currentProject;
+  const request = ++linesRequest;
   const q = new URLSearchParams({
-    name: currentProject, offset: page * PAGE, limit: PAGE,
+    name: requestedProject, offset: page * PAGE, limit: PAGE,
     q: $("#tr-search").value, kind: $("#tr-kind").value, status: $("#tr-status").value,
   });
   const r = await api(`/api/entries?${q}`);
+  if (request !== linesRequest || currentProject !== requestedProject) return;
   updateSummary(r.summary);
   const list = $("#tr-lines");
   list.innerHTML = r.entries.length ? r.entries.map((e) => `
-    <li class="line ${e.translation ? "" : "todo"}" data-id="${esc(e.id)}">
+    <li class="line ${e.translation ? "" : "todo"}" data-id="${esc(e.id)}" data-signature="${e.signature}" data-project="${esc(requestedProject)}">
       <div class="who">${esc(e.speaker || (e.kind === "dialogue" ? "Người dẫn truyện" : KIND[e.kind]))}<small>${esc(e.file.split("/").pop())}</small></div>
       <div class="orig" lang="${esc(r.summary.src)}">${esc(e.text)}</div>
       <div><textarea rows="${Math.min(6, Math.max(2, e.text.split("\n").length + 1))}" aria-label="Bản dịch" placeholder="Chưa dịch">${esc(e.translation)}</textarea><div class="saved"></div></div>
@@ -323,7 +336,7 @@ $("#tr-lines").addEventListener("focusout", async (e) => {
   if (!ta || ta.value === ta.defaultValue) return;
   const li = ta.closest(".line");
   try {
-    await api("/api/entry", { name: currentProject, id: li.dataset.id, translation: ta.value });
+    await api("/api/entry", { name: li.dataset.project, id: li.dataset.id, signature: li.dataset.signature, translation: ta.value });
     ta.defaultValue = ta.value;
     li.classList.toggle("todo", !ta.value);
     $(".saved", li).textContent = "Đã lưu";
@@ -331,16 +344,31 @@ $("#tr-lines").addEventListener("focusout", async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
-async function startJob(body) {
+$("#project-options").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = optionsProject;
+  if (!name || name !== currentProject) return;
   try {
-    const { job } = await api("/api/translate", { name: currentProject, ...body });
+    const glossary = JSON.parse($("#project-glossary").value || "{}");
+    await api("/api/project/settings", { name, glossary, style: $("#project-style").value,
+      backend: $("#project-backend").value, model: $("#project-model").value });
+    toast("Đã lưu cấu hình riêng cho " + name);
+  } catch (err) { toast(err.message, true); }
+});
+
+async function startJob(body) {
+  const name = currentProject;
+  try {
+    if (jobTimer) return;
+    const { job } = await api("/api/translate", { name, ...body });
     $("#tr-job").hidden = false;
     $("#tr-run").disabled = $("#tr-try").disabled = true;
-    $("#tr-job-text").textContent = "Đang bắt đầu dịch…";
+    $("#tr-job-text").textContent = `Đang bắt đầu dịch ${name}…`;
+    $("#tr-job").dataset.id = job;
     jobTimer = setInterval(async () => {
       const j = await api(`/api/job?id=${job}`);
       $("#tr-job").dataset.id = job;
-      $("#tr-job-text").textContent = `Đang dịch ${j.done} / ${j.total} dòng…`;
+      $("#tr-job-text").textContent = `${name}: đang dịch ${j.done} / ${j.total} dòng…`;
       if (j.state !== "running") {
         clearInterval(jobTimer);
         jobTimer = null;
@@ -350,7 +378,7 @@ async function startJob(body) {
         else if (j.state === "cancelled") toast(`Đã dừng sau ${j.done} dòng.`);
         else toast(`Đã dịch ${j.done} dòng.`);
         loadLines();
-      } else if (j.done) {
+      } else if (j.done && currentProject === name && !document.activeElement?.closest?.("#tr-lines")) {
         loadLines();
       }
     }, 1500);
@@ -361,18 +389,18 @@ $("#tr-try").addEventListener("click", () => startJob({ limit: 20 }));
 $("#tr-cancel").addEventListener("click", () => api("/api/cancel", { id: $("#tr-job").dataset.id }));
 
 $("#tr-inject").addEventListener("click", () => {
-  $("#inject-desc").textContent = $("#patch-mode").textContent + " Chèn lại bao nhiêu lần cũng được, bản dịch mới sẽ thay bản dịch cũ.";
+  $("#inject-desc").textContent = $("#patch-mode").textContent + " Cập nhật yêu cầu bản game và các tệp đã cài còn khớp nhật ký.";
   $("#inject-dialog").showModal();
 });
 $("#tr-remove").addEventListener("click", () => {
-  $("#remove-desc").textContent = "Game sẽ trở lại đúng như bản gốc. Bản dịch của bạn vẫn được giữ trong KenroriGT, có thể chèn lại bất cứ lúc nào.";
+  $("#remove-desc").textContent = "Chỉ gỡ các tệp có nhật ký và khớp SHA-256. Khi có xung đột, hãy kiểm tra bản game và bản sao lưu. Bản dịch của bạn vẫn được giữ trong Kenrori Localize, có thể chèn lại bất cứ lúc nào.";
   $("#remove-dialog").showModal();
 });
 $("#remove-dialog").addEventListener("close", async () => {
   if ($("#remove-dialog").returnValue !== "ok") return;
   try {
     await api("/api/remove", { name: currentProject });
-    toast("Đã gỡ bản dịch. Game đã về bản gốc.");
+    toast("Đã gỡ bản dịch. Đã kiểm tra nhật ký cài đặt.");
   } catch (err) { toast(err.message, true); }
 });
 $("#tr-patch").addEventListener("click", async () => {
@@ -409,12 +437,14 @@ function stopUnityPoll() { if (unityTimer) { clearInterval(unityTimer); unityTim
 async function refreshUnity() {
   if (!currentProject) return;
   let u;
-  try { u = await api(`/api/unity?${new URLSearchParams({ name: currentProject })}`); } catch { return; }
+  const requestedProject = currentProject;
+  try { u = await api(`/api/unity?${new URLSearchParams({ name: requestedProject })}`); } catch { return; }
+  if (requestedProject !== currentProject) return;
   const ok = u.bepinex && u.xunity;
   $("#u-step-plugin").classList.toggle("done", ok);
   $("#u-plugin-state").textContent = ok
     ? ` Đã cài (${u.backend === "il2cpp" ? "IL2CPP" : "Mono"} ${u.arch}).`
-    : ` Game ${u.backend === "il2cpp" ? "IL2CPP" : "Mono"} ${u.arch}. KenroriGT tải đúng bản BepInEx và XUnity.AutoTranslator từ GitHub và chỉ thêm file mới vào thư mục game.`;
+    : ` Game ${u.backend === "il2cpp" ? "IL2CPP" : "Mono"} ${u.arch}. Kenrori Localize tải đúng bản BepInEx và XUnity.AutoTranslator từ GitHub và chỉ thêm file mới vào thư mục game.`;
   $("#u-install").hidden = ok;
   $("#u-provider").textContent = u.provider;
   $("#u-bridge").textContent = u.bridge ? "Dừng ghi chữ" : "Bắt đầu ghi chữ";

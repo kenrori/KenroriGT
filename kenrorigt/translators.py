@@ -1,4 +1,4 @@
-"""Các dịch vụ dịch mà KenroriGT dùng được.
+"""Các dịch vụ dịch mà Kenrori Localize dùng được.
 
 Ba nhóm:
 - AI hiểu ngữ cảnh (LLM): Claude, ChatGPT/OpenAI, Gemini, DeepSeek, Grok, Mistral, Qwen,
@@ -226,11 +226,12 @@ class Translator:
     vision = False
 
     def __init__(self, src: str = "ja", tgt: str = "vi", glossary: dict[str, str] | None = None,
-                 cache: Cache | None = None, style: str = ""):
+                 cache: Cache | None = None, style: str = "", cache_scope: str = ""):
         self.src, self.tgt = src, tgt
         self.glossary = glossary or {}
         self.cache = cache
         self.style = style
+        self.cache_scope = cache_scope
 
     @property
     def cache_name(self) -> str:
@@ -241,13 +242,22 @@ class Translator:
     def _translate(self, texts: list[str], speakers: list[str]) -> list[str]:
         raise NotImplementedError
 
+    def _cache_key(self, text: str, speaker: str) -> str:
+        # Không dùng lại bản dịch của dự án, người nói hoặc cấu hình khác.
+        context = json.dumps({"scope": self.cache_scope, "speaker": speaker,
+                              "style": self.style, "glossary": self.glossary,
+                              "endpoint": getattr(self, "base_url", ""),
+                              "effort": getattr(self, "effort", "")},
+                             ensure_ascii=False, sort_keys=True)
+        return Cache.key(self.cache_name, self.src, self.tgt, json.dumps([context, text], ensure_ascii=False))
+
     def translate_batch(self, texts: list[str], speakers: list[str] | None = None) -> list[str]:
         speakers = speakers or [""] * len(texts)
         out: list[str | None] = [None] * len(texts)
         todo: list[int] = []
         for i, t in enumerate(texts):
             if self.cache:
-                hit = self.cache.get(Cache.key(self.cache_name, self.src, self.tgt, t))
+                hit = self.cache.get(self._cache_key(t, speakers[i]))
                 if hit is not None:
                     out[i] = hit
                     continue
@@ -258,7 +268,7 @@ class Translator:
             for i, r in zip(idx, res):
                 out[i] = r
                 if self.cache and r:
-                    self.cache.put(Cache.key(self.cache_name, self.src, self.tgt, texts[i]), r)
+                    self.cache.put(self._cache_key(texts[i], speakers[i]), r)
         return [o or "" for o in out]
 
     def translate(self, text: str, speaker: str = "") -> str:
@@ -475,7 +485,7 @@ class OpenAICompatTranslator(LLMTranslator):
         if self.api_key:
             h["Authorization"] = f"Bearer {self.api_key}"
         if self.provider.id == "openrouter":
-            h["X-Title"] = "KenroriGT"
+            h["X-Title"] = "Kenrori Localize"
         return h
 
     def _chat(self, messages: list[dict], want_json: bool) -> str:
@@ -644,12 +654,12 @@ BACKENDS = {"claude": ClaudeTranslator, "google": GoogleTranslator, "ollama": Ol
 
 def make(backend: str, src: str, tgt: str, glossary_path: str | None = None, use_cache: bool = True,
          *, model: str = "", api_key: str = "", base_url: str = "", effort: str = "medium",
-         style: str = "", glossary: dict | None = None) -> Translator:
+         style: str = "", glossary: dict | None = None, cache_scope: str = "") -> Translator:
     p = get_provider(backend)
     if glossary is None:
         glossary = json.loads(Path(glossary_path).read_text(encoding="utf-8")) if glossary_path else {}
     cache = Cache() if use_cache and p.kind != "echo" else None
-    common = dict(glossary=glossary, cache=cache, style=style)
+    common = dict(glossary=glossary, cache=cache, style=style, cache_scope=cache_scope)
     if p.kind == "claude":
         return ClaudeTranslator(src, tgt, model=model, effort=effort, api_key=api_key, **common)
     if p.kind == "openai":

@@ -5,3 +5,6 @@ project.json
 packaging/version_info.txt
 build/
 dist/
+/target/
+node_modules/
+apps/desktop/src-tauri/gen/

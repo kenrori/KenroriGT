@@ -1,4 +1,4 @@
-"""Giao diện web chạy trên máy: `kenrorigt ui`.
+"""Giao diện web chạy trên máy: `kenrori-localize ui`.
 
 Máy chủ chỉ nghe ở 127.0.0.1 và yêu cầu token ngẫu nhiên trong mỗi request API, để trang web
 khác mở trong trình duyệt không thể gọi vào (vì API này đọc/ghi file và chạy overlay).
@@ -107,10 +107,11 @@ def translator_opts(s: dict, pid: str | None = None) -> dict:
                 base_url=s["base_urls"].get(pid, ""), effort=s.get("effort") or "medium")
 
 
-def make_translator(s: dict, pid: str | None = None, use_cache: bool = True) -> translators.Translator:
+def make_translator(s: dict, pid: str | None = None, use_cache: bool = True,
+                    cache_scope: str = "") -> translators.Translator:
     pid = pid or s["backend"]
     return translators.make(pid, s["src"], s["tgt"], use_cache=use_cache, style=s.get("style", ""),
-                            glossary=dict(s.get("glossary") or {}), **translator_opts(s, pid))
+                            glossary=dict(s.get("glossary") or {}), cache_scope=cache_scope, **translator_opts(s, pid))
 
 
 # ---------------- các thao tác ----------------
@@ -171,6 +172,57 @@ def api_browse(q: dict) -> dict:
     return {"path": str(p), "parent": parent, "dirs": dirs[:500]}
 
 
+def default_project_options(s: dict) -> dict:
+    # API key và endpoint luôn ở cài đặt toàn cục, không ghi vào file dự án.
+    return {"style": str(s.get("style") or ""), "glossary": dict(s.get("glossary") or {}),
+            "backend": "", "model": ""}
+
+
+def project_options(proj: Project, s: dict) -> dict:
+    if proj.translation_settings is None:
+        return default_project_options(s)
+    return {"style": "", "glossary": {}, "backend": "", "model": "", **proj.translation_settings}
+
+
+def project_translator(proj: Project, name: str) -> translators.Translator:
+    s = load_settings()
+    options = project_options(proj, s)
+    pid = options["backend"] or s["backend"]
+    s = {**s, "src": proj.source_lang, "tgt": proj.target_lang,
+         "style": options["style"], "glossary": options["glossary"],
+         "models": dict(s["models"])}
+    if options["model"]:
+        s["models"][pid] = options["model"]
+    return make_translator(s, pid, cache_scope=proj.project_id)
+
+
+def find_project(root: Path, engine: str, label: str, src: str, tgt: str) -> tuple[str, Project | None]:
+    # Tên file cũ vẫn mở được, nhưng tên thư mục giống nhau không phải cùng một game.
+    for p in sorted(PROJECTS.glob("*.json")):
+        try:
+            old = Project.load(p)
+            if old.matches(root, engine, src, tgt):
+                return p.stem, old
+        except (OSError, ValueError, TypeError, KeyError):
+            # Không ghi đè cả file hỏng/không đọc được.
+            continue
+    name = slug(label)
+    if project_path(name).exists():
+        while True:
+            candidate = f"{name[:47]}-{uuid.uuid4().hex[:12]}"
+            if not project_path(candidate).exists():
+                name = candidate
+                break
+    return name, None
+
+
+def ensure_project_idle(name: str) -> None:
+    if any(j["name"] == name and j["state"] == "running" for j in JOBS.values()):
+        raise ValueError("Dự án đang dịch; hãy dừng hoặc đợi tác vụ hoàn thành.")
+    if BRIDGE.get("project") == name:
+        raise ValueError("Dự án đang ghi chữ Unity; hãy dừng ghi chữ trước.")
+
+
 def api_extract(body: dict) -> dict:
     root = Path(body["path"])
     if not root.is_dir():
@@ -182,29 +234,22 @@ def api_extract(body: dict) -> dict:
     else:
         dets = [d for d in engines.detect(root, top=10) if d.engine.extractor]
         if not dets:
-            raise ValueError("Không nhận ra engine nào KenroriGT trích xuất được. Hãy tự chọn engine.")
+            raise ValueError("Không nhận ra engine nào Kenrori Localize trích xuất được. Hãy tự chọn engine.")
         d = dets[0]
         eng = d.engine.id
-    game_root = Path(d.root) if d else root  # game có thể nằm trong thư mục con (vd. data/)
+    game_root = (Path(d.root) if d else root).resolve()
     s = load_settings()
-    proj = extractors.extract(eng, game_root, src=s["src"], tgt=s["tgt"])
-    proj.source_lang, proj.target_lang = s["src"], s["tgt"]
     PROJECTS.mkdir(parents=True, exist_ok=True)
-    name = slug(root.name)
-    old = project_path(name)
-    if old.exists():
-        # Giữ lại bản dịch cũ nếu trích xuất lại cùng game.
-        prev_entries = Project.load(old).entries
-        prev = {e.id: e.translation for e in prev_entries if e.translation}
-        for e in proj.entries:
-            e.translation = prev.get(e.id, "") or e.translation
-        if proj.engine == "unity":
-            # Câu ghi được khi chơi không nằm trong asset: giữ lại.
-            have = {e.id for e in proj.entries}
-            proj.entries += [e for e in prev_entries if e.id not in have]
-    proj.save(project_path(name))
+    with LOCK:
+        src, tgt = s["src"], s["tgt"]
+        name, old = find_project(game_root, eng, root.name, src, tgt)
+        ensure_project_idle(name)
+        proj = extractors.extract(eng, game_root, src=src, tgt=tgt)
+        if old:
+            proj.inherit(old)
+        proj.translation_settings = project_options(old, s) if old else default_project_options(s)
+        proj.save(project_path(name))
     return project_summary(name, proj)
-
 
 def project_summary(name: str, proj: Project) -> dict:
     done, total = proj.progress()
@@ -215,8 +260,10 @@ def project_summary(name: str, proj: Project) -> dict:
         mode = extractors.mode(proj.engine)
     except KeyError:
         mode = ""
-    return {"name": name, "engine": proj.engine, "root": proj.root, "done": done, "total": total, "mode": mode,
-            "kinds": kinds, "src": proj.source_lang, "tgt": proj.target_lang}
+    return {"name": name, "project_id": proj.project_id, "review": len(proj.history),
+            "engine": proj.engine, "root": proj.root, "done": done, "total": total, "mode": mode,
+            "kinds": kinds, "src": proj.source_lang, "tgt": proj.target_lang,
+            "translation_settings": project_options(proj, load_settings())}
 
 
 def api_projects(_q) -> dict:
@@ -250,7 +297,7 @@ def api_entries(q: dict) -> dict:
     page = rows[offset:offset + limit]
     return {"summary": project_summary(name, proj), "count": len(rows), "offset": offset,
             "entries": [{"id": e.id, "file": e.file, "text": e.text, "translation": e.translation,
-                         "speaker": e.speaker, "kind": e.kind} for e in page]}
+                         "speaker": e.speaker, "kind": e.kind, "signature": proj.signature(e)} for e in page]}
 
 
 def api_save_entry(body: dict) -> dict:
@@ -260,19 +307,51 @@ def api_save_entry(body: dict) -> dict:
         e = next((e for e in proj.entries if e.id == body["id"]), None)
         if e is None:
             raise ValueError("Không tìm thấy dòng này.")
+        if body.get("signature", proj.signature(e)) != proj.signature(e):
+            raise ValueError("Câu đã thay đổi. Hãy mở lại dự án.")
         e.translation = body.get("translation", "")
         proj.save(path)
     return {"ok": True}
 
 
+def api_project_settings(body: dict) -> dict:
+    name = body["name"]
+    with LOCK:
+        ensure_project_idle(name)
+        path = project_path(name)
+        proj = Project.load(path)
+        options = project_options(proj, load_settings())
+        for k in ("style", "model", "backend"):
+            if k in body:
+                if not isinstance(body[k], str):
+                    raise ValueError(f"{k} phải là chuỗi.")
+                options[k] = body[k].strip()
+        if options["backend"]:
+            options["backend"] = translators.get_provider(options["backend"]).id
+        if "glossary" in body:
+            glossary = body["glossary"]
+            if not isinstance(glossary, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                         for k, v in glossary.items()):
+                raise ValueError("Từ điển phải là JSON gồm các cặp chuỗi.")
+            options["glossary"] = glossary
+        proj.translation_settings = options
+        proj.save(path)
+    return project_summary(name, proj)
+
+
 def api_translate(body: dict) -> dict:
     name = body["name"]
     path = project_path(name)
-    s = load_settings()
-    tr = make_translator(s)  # báo lỗi cấu hình ngay, trước khi chạy nền
-    job_id = uuid.uuid4().hex[:10]
-    job = {"id": job_id, "name": name, "state": "running", "done": 0, "total": 0, "error": "", "cancel": False}
-    JOBS[job_id] = job
+    with LOCK:
+        ensure_project_idle(name)
+        proj = Project.load(path)
+        if proj.translation_settings is None:
+            proj.translation_settings = default_project_options(load_settings())
+            proj.save(path)
+        tr = project_translator(proj, name)
+        job_id = uuid.uuid4().hex[:10]
+        job = {"id": job_id, "name": name, "state": "running", "done": 0, "total": 0, "error": "", "cancel": False}
+        JOBS[job_id] = job
 
     def run():
         try:
@@ -297,8 +376,10 @@ def api_translate(body: dict) -> dict:
                     fresh = Project.load(path)
                     by_id = {e.id: e for e in fresh.entries}
                     for e, r in zip(chunk, res):
-                        if e.id in by_id:
-                            by_id[e.id].translation = r
+                        current = by_id.get(e.id)
+                        if (current is not None and fresh.signature(current) == proj.signature(e)
+                                and current.translation == e.translation):
+                            current.translation = r
                     fresh.save(path)
                 job["done"] += len(chunk)
             job["state"] = "done"
@@ -336,7 +417,7 @@ def api_remove(body: dict) -> dict:
 def api_patch(body: dict) -> dict:
     name = body["name"]
     proj = Project.load(project_path(name))
-    z = extractors.export_patch(proj, HOME / "patches" / f"{name}_{proj.target_lang}_KenroriGT.zip")
+    z = extractors.export_patch(proj, HOME / "patches" / f"{name}_{proj.target_lang}_kenrori-localize.zip")
     return {"path": str(z), "folder": str(z.parent)}
 
 
@@ -344,7 +425,7 @@ def api_open_folder(body: dict) -> dict:
     """Mở thư mục chứa patch trong Explorer/Finder."""
     folder = Path(body["path"])
     if not folder.is_dir() or (HOME / "patches").resolve() not in [folder.resolve(), *folder.resolve().parents]:
-        raise ValueError("Chỉ mở được thư mục patch của KenroriGT.")
+        raise ValueError("Chỉ mở được thư mục patch của Kenrori Localize.")
     if sys.platform == "win32":
         os.startfile(folder)  # noqa: S606
     else:
@@ -353,7 +434,9 @@ def api_open_folder(body: dict) -> dict:
 
 
 def api_delete_project(body: dict) -> dict:
-    project_path(body["name"]).unlink(missing_ok=True)
+    with LOCK:
+        ensure_project_idle(body["name"])
+        project_path(body["name"]).unlink(missing_ok=True)
     return {"ok": True}
 
 
@@ -481,26 +564,28 @@ def bridge_url(s: dict) -> str:
 
 def bridge_settings() -> dict:
     s = load_settings()
-    if not s.get("bridge_secret"):
-        s["bridge_secret"] = secrets.token_urlsafe(12)
-        save_settings(s)
+    # URL của game trước không được gửi câu vào game đang mở.
+    s["bridge_secret"] = secrets.token_urlsafe(24)
+    save_settings(s)
     return s
 
 
-def bridge_translate(text: str) -> str:
+def bridge_translate(text: str, name: str, tr, secret: str) -> str:
     """XUnity gửi một câu đang hiện trong game: dịch (hoặc dùng bản đã sửa) và ghi vào dự án."""
     from ..extractors import unity
 
-    name = BRIDGE["project"]
     path = project_path(name)
     with LOCK:
+        if BRIDGE.get("secret") != secret or BRIDGE["project"] != name:
+            raise ValueError("Phiên Unity đã kết thúc.")
         proj = Project.load(path)
         hit = next((e for e in proj.entries if e.text == text), None)
     if hit is not None and hit.translation:
         return hit.translation
-    tr = BRIDGE["tr"]
     out = getattr(tr, "translate_live", tr.translate)(text)
     with LOCK:
+        if BRIDGE.get("secret") != secret or BRIDGE["project"] != name:
+            raise ValueError("Phiên Unity đã kết thúc.")
         proj = Project.load(path)
         e = next((e for e in proj.entries if e.text == text), None)
         if e is None:
@@ -514,20 +599,21 @@ def bridge_translate(text: str) -> str:
     return out
 
 
-def make_bridge_handler(secret: str):
+def make_bridge_handler(secret: str, name: str, tr):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
         def do_GET(self):
             u = urlparse(self.path)
-            if u.path.rstrip("/") != f"/xunity/{secret}" or not BRIDGE["project"]:
+            if (u.path.rstrip("/") != f"/xunity/{secret}" or BRIDGE.get("secret") != secret
+                    or BRIDGE["project"] != name):
                 self.send_response(404)
                 self.end_headers()
                 return
             text = (parse_qs(u.query).get("text") or [""])[0]
             try:
-                out = bridge_translate(text) if text.strip() else text
+                out = bridge_translate(text, name, tr, secret) if text.strip() else text
                 code = 200
                 BRIDGE["error"] = ""
             except Exception as e:  # noqa: BLE001 — báo lỗi để XUnity không lưu bản dịch hỏng
@@ -544,8 +630,9 @@ def make_bridge_handler(secret: str):
 
 
 def stop_bridge() -> None:
-    httpd = BRIDGE["httpd"]
-    BRIDGE.update(httpd=None, project=None, tr=None)
+    with LOCK:
+        httpd = BRIDGE["httpd"]
+        BRIDGE.update(httpd=None, project=None, tr=None, secret=None)
     if httpd:
         httpd.shutdown()
         httpd.server_close()
@@ -559,7 +646,7 @@ def api_unity_status(q: dict) -> dict:
     on = BRIDGE["project"] == name and BRIDGE["httpd"] is not None
     return {**unity.plugin_status(root), "bridge": on, "count": BRIDGE["count"] if on else 0,
             "last": BRIDGE["last"] if on else "", "error": BRIDGE["error"] if on else "",
-            "total": len(proj.entries), "provider": translators.PROVIDERS[load_settings()["backend"]].name}
+            "total": len(proj.entries), "provider": translators.PROVIDERS[project_options(proj, load_settings())["backend"] or load_settings()["backend"]].name}
 
 
 def api_unity_install(body: dict) -> dict:
@@ -582,19 +669,21 @@ def api_unity_bridge(body: dict) -> dict:
     if not body.get("on"):
         if BRIDGE["project"] == name:
             stop_bridge()
-        unity.configure(root, proj.source_lang, proj.target_lang)  # tắt dịch qua KenroriGT
+        unity.configure(root, proj.source_lang, proj.target_lang)  # tắt dịch qua Kenrori Localize
         return {"bridge": False}
     stop_bridge()
+    with LOCK:
+        ensure_project_idle(name)
     s = bridge_settings()
-    tr = make_translator(s)  # báo lỗi key/model ngay
-    tr.src, tr.tgt = proj.source_lang, proj.target_lang
+    tr = project_translator(proj, name)  # cấu hình và cache riêng cho game
     try:
-        httpd = ThreadingHTTPServer(("127.0.0.1", int(s["bridge_port"])), make_bridge_handler(s["bridge_secret"]))
+        httpd = ThreadingHTTPServer(("127.0.0.1", int(s["bridge_port"])), make_bridge_handler(s["bridge_secret"], name, tr))
     except OSError as e:
         raise ValueError(f"Cổng {s['bridge_port']} đang bận ({e.strerror}). Đóng chương trình đang dùng cổng này "
                          "hoặc đổi bridge_port trong settings.json.") from e
+    with LOCK:
+        BRIDGE.update(httpd=httpd, project=name, count=0, last="", error="", tr=tr, secret=s["bridge_secret"])
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    BRIDGE.update(httpd=httpd, project=name, count=0, last="", error="", tr=tr)
     unity.configure(root, proj.source_lang, proj.target_lang, endpoint="CustomTranslate", url=bridge_url(s))
     return {"bridge": True, "url": f"http://127.0.0.1:{s['bridge_port']}/xunity/…"}
 
@@ -628,7 +717,8 @@ GET = {"/api/browse": api_browse, "/api/projects": api_projects, "/api/entries":
        "/api/engines": api_engines, "/api/providers": api_providers, "/api/unity": api_unity_status}
 POST = {"/api/scan": api_scan, "/api/extract": api_extract, "/api/entry": api_save_entry,
         "/api/translate": api_translate, "/api/cancel": api_cancel, "/api/inject": api_inject,
-        "/api/settings": api_settings_set, "/api/screen/start": api_screen_start,
+        "/api/settings": api_settings_set, "/api/project/settings": api_project_settings,
+        "/api/screen/start": api_screen_start,
         "/api/screen/stop": api_screen_stop, "/api/project/delete": api_delete_project,
         "/api/remove": api_remove, "/api/patch": api_patch, "/api/open-folder": api_open_folder,
         "/api/models": api_models, "/api/test": api_test,
@@ -655,7 +745,7 @@ def make_handler(token: str):
 
         def _api(self, table: dict, arg) -> None:
             if self.headers.get("X-Token") != token:
-                return self._json(403, {"error": "Phiên không hợp lệ. Mở lại giao diện bằng lệnh kenrorigt ui."})
+                return self._json(403, {"error": "Phiên không hợp lệ. Mở lại giao diện bằng lệnh kenrori-localize ui."})
             fn = table.get(urlparse(self.path).path)
             if not fn:
                 return self._json(404, {"error": "Không có API này."})
@@ -697,7 +787,7 @@ def serve(port: int = 0, open_window: bool = True) -> None:
     token = secrets.token_urlsafe(16)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(token))
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-    print(f"KenroriGT đang chạy tại {url}  (Ctrl+C để thoát)")
+    print(f"Kenrori Localize đang chạy tại {url}  (Ctrl+C để thoát)")
     try:
         if open_window and _open_app_window(httpd, url):
             return
@@ -722,7 +812,7 @@ def _open_app_window(httpd, url: str) -> bool:
         return False
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        webview.create_window("KenroriGT – Kenrori Game Translation", url,
+        webview.create_window("Kenrori Localize", url,
                               width=1240, height=820, min_size=(900, 600))
         webview.start()
         return True

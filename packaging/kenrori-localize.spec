@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Đóng gói KenroriGT thành một file .exe duy nhất:  pyinstaller packaging/KenroriGT.spec
+# Đóng gói Kenrori Localize thành một file .exe duy nhất:  pyinstaller packaging/kenrori-localize.spec
 import os
 import sys
 
@@ -39,7 +39,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="KenroriGT",
+    name="kenrori-localize",
     console=False,
     icon=os.path.join(SPECPATH, "icon.ico"),
     upx=False,

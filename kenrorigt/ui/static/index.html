@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KenroriGT – Kenrori Game Translation</title>
+<title>Kenrori Localize</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;800&display=swap">
 <link rel="icon" href="/icon.png">
@@ -13,7 +13,7 @@
 <body>
 <div class="app">
   <nav class="rail" aria-label="Các bước">
-    <div class="brand">Kenrori<b>GT</b><small>Kenrori Game Translation</small></div>
+    <div class="brand">Kenrori <b>Localize</b></div>
     <ol class="steps">
       <li><button class="step" data-view="scan" aria-current="page"><span class="n">1</span><span><strong>Nhận diện</strong><small>Game làm bằng gì?</small></span></button></li>
       <li><button class="step" data-view="translate"><span class="n">2</span><span><strong>Dịch file</strong><small>Tạo bản dịch cho game</small></span></button></li>
@@ -59,6 +59,17 @@
           <div class="bar"><i id="tr-bar"></i></div>
           <span id="tr-count" class="count"></span>
         </div>
+        <details class="note">
+          <summary>Cấu hình dịch riêng cho game này</summary>
+          <form id="project-options" class="settings">
+            <label>Văn phong <input id="project-style" placeholder="Ví dụ: học đường, cổ trang"></label>
+            <label>Từ điển riêng (JSON) <textarea id="project-glossary" rows="4" placeholder='{"Tên gốc": "Tên dịch"}'></textarea></label>
+            <label>AI riêng <input id="project-backend" list="project-providers" placeholder="Để trống: theo cài đặt chung"></label>
+            <datalist id="project-providers"><option value="claude"><option value="openai"><option value="gemini"><option value="deepseek"><option value="ollama"><option value="lmstudio"><option value="openrouter"><option value="deepl"><option value="google"></datalist>
+            <label>Model riêng <input id="project-model" placeholder="Để trống: model mặc định"></label>
+            <button type="submit" class="secondary">Lưu cấu hình dự án</button>
+          </form>
+        </details>
         <div class="patch-row">
           <p id="patch-mode"></p>
           <div class="patch-actions">
@@ -69,7 +80,7 @@
         </div>
         <section class="unity-panel" id="unity-panel" hidden>
           <h2>Lấy chữ từ game Unity</h2>
-          <p class="sub">Unity đóng gói chữ trong file asset nên KenroriGT dùng plugin XUnity.AutoTranslator để đưa bản dịch vào game. File gốc của game không bị sửa.</p>
+          <p class="sub">Unity đóng gói chữ trong file asset nên Kenrori Localize dùng plugin XUnity.AutoTranslator để đưa bản dịch vào game. File gốc của game không bị sửa.</p>
           <ol class="unity-steps">
             <li id="u-step-plugin">
               <div><b>Cài plugin vào game</b><span id="u-plugin-state"></span></div>

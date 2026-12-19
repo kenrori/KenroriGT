@@ -1,0 +1,20 @@
+{
+ "engine": "tyrano",
+ "root": "missing",
+ "source_lang": "ja",
+ "target_lang": "vi",
+ "entries": [
+  {
+   "id": "a",
+   "file": "start.ks",
+   "text": "こんにちは！",
+   "translation": "Xin chào!",
+   "speaker": "猫",
+   "kind": "dialogue",
+   "loc": [
+    1,
+    "line"
+   ]
+  }
+ ]
+}

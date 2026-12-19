@@ -1,8 +1,8 @@
-"""Điểm khởi chạy của bản KenroriGT.exe (đóng gói bằng PyInstaller, không có cửa sổ console).
+"""Điểm khởi chạy của bản kenrori-localize.exe (đóng gói bằng PyInstaller, không có cửa sổ console).
 
 - Mở không tham số  -> giao diện đồ hoạ.
-- Chạy từ cmd kèm tham số (vd. `KenroriGT.exe scan "D:\\Games\\X"`) -> in kết quả ra cmd đó.
-- Mọi thông báo/lỗi khác ghi vào ~/.kenrorigt/kenrorigt.log (hoặc file trong KENRORIGT_LOG).
+- Chạy từ cmd kèm tham số (vd. `kenrori-localize.exe scan "D:\\Games\\X"`) -> in kết quả ra cmd đó.
+- Mọi thông báo/lỗi khác ghi vào ~/.kenrorigt/kenrori-localize.log (hoặc file trong KENRORIGT_LOG).
 """
 import os
 import sys
@@ -24,7 +24,7 @@ def _setup_output() -> None:
     if not log:
         home = Path(os.environ.get("KENRORIGT_HOME", Path.home() / ".kenrorigt"))
         home.mkdir(parents=True, exist_ok=True)
-        log = home / "kenrorigt.log"
+        log = home / "kenrori-localize.log"
     f = open(log, "a", encoding="utf-8", buffering=1)
     sys.stdout = sys.stdout or f
     sys.stderr = sys.stderr or f

@@ -1,15 +1,15 @@
 """Game Unity: trích chữ trong asset + hiển thị bản dịch bằng plugin XUnity.AutoTranslator.
 
-Unity đóng gói chữ trong file asset nhị phân, sửa trực tiếp rất dễ làm hỏng game. KenroriGT làm theo cách patch:
+Unity đóng gói chữ trong file asset nhị phân, sửa trực tiếp rất dễ làm hỏng game. Kenrori Localize làm theo cách patch:
 
 1. Trích xuất: dò các chuỗi tiếng Nhật/Trung/Hàn trong file asset (chuỗi Unity lưu dạng độ dài 4 byte +
    UTF-8), trong TextAsset (kịch bản, CSV, JSON) và trong StreamingAssets. Bundle nén (data.unity3d,
    AssetBundle) đọc được nếu cài UnityPy. Câu đã có trong file dịch của XUnity cũng được nhập vào.
-2. Khi chơi: XUnity.AutoTranslator gửi từng câu hiện trên màn hình về KenroriGT (CustomTranslate);
-   KenroriGT dịch, trả về cho game và thêm câu đó vào dự án để soát lại.
+2. Khi chơi: XUnity.AutoTranslator gửi từng câu hiện trên màn hình về Kenrori Localize (CustomTranslate);
+   Kenrori Localize dịch, trả về cho game và thêm câu đó vào dự án để soát lại.
 3. Chèn: ghi bản dịch đã soát ra BepInEx/Translation/<lang>/Text/KenroriGT.txt. XUnity thay chữ khi
-   game hiển thị, nên không file nào của game bị sửa. Gỡ = xoá các file của KenroriGT (và plugin nếu
-   KenroriGT đã cài).
+   game hiển thị, nên không file nào của game bị sửa. Gỡ = xoá các file của Kenrori Localize (và plugin nếu
+   Kenrori Localize đã cài).
 """
 from __future__ import annotations
 
@@ -17,17 +17,17 @@ import hashlib
 import json
 import mmap
 import re
-import shutil
 import struct
 import zipfile
 from pathlib import Path
 
+from ..installation import Installation, conflict
 from ..project import Entry, Project
 
 MODE = "patch"
 OUR_FILE = "KenroriGT.txt"           # bản dịch đã soát (tên không bắt đầu bằng "_": XUnity coi đó là file tự sinh)
 LIVE_FILE = "_KenroriGT_live.txt"    # XUnity tự ghi khi dịch lúc chơi
-MANIFEST = "kenrorigt_unity.json"    # nằm trong BepInEx/: ghi lại những gì KenroriGT đã thêm vào game
+MANIFEST = "kenrorigt_unity.json"    # nằm trong BepInEx/: ghi lại những gì Kenrori Localize đã thêm vào game
 CONFIG = Path("BepInEx/config/AutoTranslatorConfig.ini")
 
 SEED_RE = re.compile(rb"[\xe3-\xe9\xea-\xed][\x80-\xbf]{2}")
@@ -330,33 +330,22 @@ def get_ini(text: str, section: str, key: str) -> str | None:
     return None
 
 
-def load_manifest(root: Path) -> dict:
-    try:
-        return json.loads((root / "BepInEx" / MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+def _installation(root, proj=None):
+    if (root / "BepInEx" / MANIFEST).exists() or (root / CONFIG).with_suffix(".ini.kenrorigt.bak").exists():
+        conflict("bản cài Unity cũ thiếu chứng cứ")
+    return Installation(proj or Project("unity", str(root)), check_owner=proj is not None)
 
 
-def save_manifest(root: Path, m: dict) -> None:
-    p = root / "BepInEx" / MANIFEST
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+def _sources(root):
+    dd = data_dir(root)
+    if not dd:
+        conflict("không thấy thư mục Unity")
+    return [path.relative_to(root).as_posix() for path in
+            (dd / "globalgamemanagers", root / "UnityPlayer.dll", root / "GameAssembly.dll")
+            if path.is_file()]
 
 
-def configure(root: Path, src: str, tgt: str, endpoint: str = "", url: str = "") -> Path:
-    """Đặt ngôn ngữ và file dịch cho XUnity. endpoint="CustomTranslate" + url để dịch lúc chơi qua KenroriGT."""
-    root = Path(root)
-    cfg = root / CONFIG
-    m = load_manifest(root)
-    if "config" not in m:
-        if cfg.exists():
-            backup = cfg.with_name(cfg.name + ".kenrorigt.bak")
-            if not backup.exists():
-                shutil.copy2(cfg, backup)
-            m["config"] = "backup"
-        else:
-            m["config"] = "created"
-        save_manifest(root, m)
+def _config(cfg, src, tgt, endpoint, url):
     text = cfg.read_text(encoding="utf-8-sig") if cfg.exists() else ""
     text = set_ini(text, "Service", "Endpoint", endpoint)
     text = set_ini(text, "General", "Language", tgt)
@@ -364,8 +353,15 @@ def configure(root: Path, src: str, tgt: str, endpoint: str = "", url: str = "")
     text = set_ini(text, "Files", "Directory", r"Translation\{Lang}\Text")
     text = set_ini(text, "Files", "OutputFile", rf"Translation\{{Lang}}\Text\{LIVE_FILE}")
     text = set_ini(text, "Custom", "Url", url)
-    cfg.parent.mkdir(parents=True, exist_ok=True)
-    cfg.write_text(text, encoding="utf-8")
+    return text.encode()
+
+
+def configure(root: Path, src: str, tgt: str, endpoint: str = "", url: str = "") -> Path:
+    tx = _installation(root)
+    rel = CONFIG.as_posix()
+    cfg = tx.path(rel)
+    tx.apply({rel: (_config(cfg, src, tgt, endpoint, url), "config")},
+             replace=[rel], groups=("config",), sources=_sources(root), claim=False)
     return cfg
 
 
@@ -391,68 +387,44 @@ def inject(proj: Project) -> list[Path]:
     pairs = [(e.text, e.translation) for e in proj.entries if e.translation and e.translation != e.text]
     if not pairs:
         raise ValueError("Chưa có câu nào được dịch.")
-    write_xunity(ours, pairs)
-    out = [ours]
-    # Bản dịch tự động lúc chơi bị thay bằng bản đã soát: bỏ các câu trùng khỏi file live.
-    if live.exists():
-        keys = {a for a, _ in pairs}
-        rest = [(a, b) for a, b in read_xunity(live) if a not in keys]
-        write_xunity(live, rest)
-        out.append(live)
-    cfg = root / CONFIG
+    tx = _installation(root, proj)
+    target = ours.relative_to(root).as_posix()
+    live_rel = live.relative_to(root).as_posix()
+    rel = CONFIG.as_posix()
+    cfg = tx.path(rel)
     ini = cfg.read_text(encoding="utf-8-sig") if cfg.exists() else ""
-    out.append(configure(root, proj.source_lang, proj.target_lang,
-                         endpoint=get_ini(ini, "Service", "Endpoint") or "",
-                         url=get_ini(ini, "Custom", "Url") or ""))
-    return out
+
+    def encode(items):
+        return "".join(f"{xu_escape(a)}={xu_escape(b)}\n" for a, b in items).encode()
+
+    plan = {
+        target: (encode(pairs), "translation"),
+        rel: (_config(cfg, proj.source_lang, proj.target_lang,
+                      get_ini(ini, "Service", "Endpoint") or "", get_ini(ini, "Custom", "Url") or ""), "config"),
+    }
+    if tx.path(live_rel).exists():
+        keys = {a for a, _ in pairs}
+        lines = tx.original(live_rel).decode("utf-8-sig").splitlines(keepends=True)
+        rest = [line for line in lines if not (pair := _split_eq(line)) or xu_unescape(pair[0]) not in keys]
+        plan[live_rel] = ("".join(rest).encode(), "live")
+    return tx.apply(plan, replace=[rel, live_rel], groups=("translation", "config", "live"),
+                    sources=_sources(root))
 
 
 def remove(proj: Project) -> list[Path]:
-    root = Path(proj.root)
-    removed: list[Path] = []
-    for d in translation_dirs(root):
-        for name in (OUR_FILE, LIVE_FILE):
-            if (d / name).exists():
-                (d / name).unlink()
-                removed.append(d / name)
-    m = load_manifest(root)
-    cfg = root / CONFIG
-    backup = cfg.with_name(cfg.name + ".kenrorigt.bak")
-    if m.get("config") == "backup" and backup.exists():
-        shutil.copy2(backup, cfg)
-        backup.unlink()
-        removed.append(cfg)
-    elif m.get("config") == "created" and cfg.exists() and not m.get("plugin"):
-        cfg.unlink()
-        removed.append(cfg)
-    if m.get("plugin"):
-        removed += uninstall_plugin(root)
-    else:
-        (root / "BepInEx" / MANIFEST).unlink(missing_ok=True)
-        _prune(root / "BepInEx", root)
-    return removed
-
-
-def _prune(d: Path, stop: Path) -> None:
-    """Xoá thư mục rỗng từ d ngược lên (không quá stop)."""
-    for sub in sorted([p for p in d.rglob("*") if p.is_dir()], key=lambda p: -len(p.parts)) if d.is_dir() else []:
-        if not any(sub.iterdir()):
-            sub.rmdir()
-    while d != stop and d.is_dir() and not any(d.iterdir()):
-        d.rmdir()
-        d = d.parent
+    root, ours, _ = _paths(proj)
+    tx = _installation(root, proj)
+    if ours.exists() and ours not in tx.selected("translation"):
+        conflict("tệp dịch cũ thiếu nhật ký")
+    return tx.apply({}, groups=("translation", "live", "config", "plugin"))
 
 
 def patch_files(proj: Project) -> list[Path]:
     root, ours, _ = _paths(proj)
-    if not ours.exists():
+    tx = _installation(root, proj)
+    if ours not in tx.selected("translation"):
         return []
-    files = [ours]
-    for rel in load_manifest(root).get("plugin", {}).get("files", []):
-        f = root / rel
-        if f.is_file():
-            files.append(f)
-    return files
+    return [ours, *tx.selected("plugin")]
 
 
 def patch_extra(proj: Project) -> dict[str, str]:
@@ -481,10 +453,13 @@ def plugin_status(root: Path) -> dict:
     root = Path(root)
     bep = root / "BepInEx"
     xunity = any(bep.glob("plugins/**/XUnity.AutoTranslator.Plugin.Core.dll")) if bep.is_dir() else False
-    m = load_manifest(root)
     info = game_info(root)
+    try:
+        installed = bool(_installation(root).selected("plugin"))
+    except ValueError:
+        installed = False
     return {**info, "bepinex": (bep / "core").is_dir(), "xunity": xunity,
-            "installed_by_us": bool(m.get("plugin")), "unitypy": unitypy_available()}
+            "installed_by_us": installed, "unitypy": unitypy_available()}
 
 
 BEPINEX_REPO = "BepInEx/BepInEx"
@@ -509,7 +484,7 @@ def asset_patterns(backend: str, arch: str) -> tuple[str, str]:
 
 def _releases(repo: str, session) -> list[dict]:
     r = session.get(f"https://api.github.com/repos/{repo}/releases", params={"per_page": 30}, timeout=30,
-                    headers={"Accept": "application/vnd.github+json", "User-Agent": "KenroriGT"})
+                    headers={"Accept": "application/vnd.github+json", "User-Agent": "kenrori-localize"})
     if not r.ok:
         raise ConnectionError(f"Không lấy được danh sách bản phát hành của {repo} (HTTP {r.status_code}).")
     return r.json()
@@ -546,7 +521,7 @@ def download_plugin(root: Path, cache: Path, session=None) -> list[Path]:
         hit = None
         if repo == BEPINEX_REPO and info["backend"] == "il2cpp":
             try:
-                r = session.get(BE_BUILDS, timeout=30, headers={"User-Agent": "KenroriGT"})
+                r = session.get(BE_BUILDS, timeout=30, headers={"User-Agent": "kenrori-localize"})
                 hit = pick_be_build(r.text, info["arch"]) if r.ok else None
             except requests.RequestException:
                 hit = None
@@ -557,7 +532,7 @@ def download_plugin(root: Path, cache: Path, session=None) -> list[Path]:
         dest = cache / name
         if not dest.exists():
             cache.mkdir(parents=True, exist_ok=True)
-            r = session.get(url, timeout=300, headers={"User-Agent": "KenroriGT"})
+            r = session.get(url, timeout=300, headers={"User-Agent": "kenrori-localize"})
             if not r.ok:
                 raise ConnectionError(f"Tải {name} thất bại (HTTP {r.status_code}).")
             tmp = dest.with_suffix(".part")
@@ -570,46 +545,27 @@ def download_plugin(root: Path, cache: Path, session=None) -> list[Path]:
 def install_plugin(root: Path, zips: list[Path]) -> list[str]:
     """Giải nén các zip plugin vào thư mục game. Chỉ thêm file mới, ghi lại để gỡ được sạch."""
     root = Path(root).resolve()
-    m = load_manifest(root)
-    created: list[str] = list(m.get("plugin", {}).get("files", []))
-    had_bepinex = (root / "BepInEx").exists() and not m.get("plugin", {}).get("created_bepinex")
+    tx = _installation(root)
+    plan = {}
     for z in zips:
         with zipfile.ZipFile(z) as zf:
             for info in zf.infolist():
-                name = info.filename.replace("\\", "/")
-                if info.is_dir() or not name.strip("/"):
+                if info.is_dir():
                     continue
-                dest = (root / name).resolve()
-                if root not in dest.parents:
-                    raise ValueError(f"File không an toàn trong {Path(z).name}: {name}")
-                rel = dest.relative_to(root).as_posix()
-                if dest.exists() and rel not in created:
-                    continue  # không đè file đã có sẵn trong game
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info) as src, open(dest, "wb") as fh:
-                    shutil.copyfileobj(src, fh)
-                if rel not in created:
-                    created.append(rel)
-    m = load_manifest(root)
-    m["plugin"] = {"files": created, "created_bepinex": not had_bepinex}
-    save_manifest(root, m)
-    return created
+                rel = info.filename.replace("\\", "/")
+                path = tx.path(rel)
+                if not (rel.startswith(("BepInEx/core/", "BepInEx/plugins/", "BepInEx/patchers/",
+                                        "BepInEx/interop/", "dotnet/"))
+                        or rel in {"winhttp.dll", "doorstop_config.ini", ".doorstop_version"}):
+                    continue
+                if rel in plan:
+                    conflict(rel)
+                if path.exists() and rel not in tx.files:
+                    continue
+                plan[rel] = (zf.read(info), "plugin")
+    tx.apply(plan, groups=(), sources=_sources(root), claim=False)
+    return list(plan)
 
 
 def uninstall_plugin(root: Path) -> list[Path]:
-    root = Path(root)
-    m = load_manifest(root)
-    plug = m.get("plugin") or {}
-    removed = []
-    if plug.get("created_bepinex") and (root / "BepInEx").is_dir():
-        removed.append(root / "BepInEx")
-        shutil.rmtree(root / "BepInEx")
-    for rel in plug.get("files", []):
-        f = root / rel
-        if f.is_file():
-            f.unlink()
-            removed.append(f)
-    (root / "BepInEx" / MANIFEST).unlink(missing_ok=True)
-    for rel in plug.get("files", []):
-        _prune((root / rel).parent, root)
-    return removed
+    return _installation(Path(root)).apply({}, groups=("plugin",), claim=False)

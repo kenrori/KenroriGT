@@ -231,7 +231,8 @@ def test_export_patch(tmp_path):
     z = extractors.export_patch(proj, tmp_path / "patch.zip")
     names = zipfile.ZipFile(z).namelist()
     assert "www/data_vi/Map001.json" in names and "www/js/plugins/KenroriGT_vi.js" in names
-    assert "www/js/plugins.js" in names and "README_KenroriGT.txt" in names
+    assert "www/js/plugins.js" not in names and "README_kenrori-localize.txt" in names
+    assert "KenroriGT_vi" in zipfile.ZipFile(z).read("README_kenrori-localize.txt").decode()
     assert "www/data/Map001.json" not in names
 
 

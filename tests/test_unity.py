@@ -126,7 +126,8 @@ def test_inject_remove_with_user_config(tmp_path):
 
     extractors.remove(proj)
     assert cfg.read_text(encoding="utf-8") == original
-    assert not ours.exists() and not live.exists()
+    assert not ours.exists()
+    assert unity.read_xunity(live) == [("開始", "Khởi đầu (máy)"), ("他", "Khác")]
     assert not (g / "BepInEx" / unity.MANIFEST).exists()
 
 
@@ -238,7 +239,7 @@ def test_bridge_flow(home, tmp_path):
     proj = Project.load(server.project_path(name))
     e = next(e for e in proj.entries if e.text == "新しいセリフ。")
     assert e.file == "(khi chơi)" and e.translation == "[vi] 新しいセリフ。"
-    # Sửa tay trong KenroriGT: lần sau game nhận bản đã sửa.
+    # Sửa tay trong Kenrori Localize: lần sau game nhận bản đã sửa.
     server.api_save_entry({"name": name, "id": e.id, "translation": "Câu thoại mới."})
     assert ask("新しいセリフ。") == (200, "Câu thoại mới.")
     st = server.api_unity_status({"name": [name]})

@@ -55,7 +55,7 @@ class Overlay:
         self._sct = None
 
         self.root = root = tk.Tk()
-        root.title("KenroriGT")
+        root.title("Kenrori Localize")
         root.attributes("-topmost", True)
         root.attributes("-alpha", self.cfg.get("alpha", 0.88))
         root.configure(bg="#111")
